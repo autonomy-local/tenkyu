@@ -1,25 +1,43 @@
 import { Hono } from "hono";
 import { SERVICE_HEADER } from "../contract";
+import { recordEvent } from "../events/record";
 import { type MailEnv, selectMailSender } from "../mail";
 import type { MailSender } from "../mail/types";
-import { buildClearSessionCookie, readSessionCookie } from "../sessions/cookie";
+import { type PrincipalsEnv, selectPrincipalLedger } from "../principals";
+import type { PrincipalLedger } from "../principals/types";
+import {
+  buildClearSessionCookie,
+  buildSessionCookie,
+  readSessionCookie,
+} from "../sessions/cookie";
 import { SessionStore } from "../sessions/store";
 import { CodePage } from "../ui/code";
 import { csrfProtection, issueCsrfToken } from "../ui/csrf";
 import { renderPage } from "../ui/layout";
-import { LoginPage } from "../ui/login";
+import { LoginPage, RETURN_TO_FIELD_NAME } from "../ui/login";
 import { LoggedOutPage, LogoutPage } from "../ui/logout";
-import { issueCode } from "../verifiers/email-code/issue";
+import {
+  clearPendingLoginCookie,
+  readPendingLoginCookie,
+  setPendingLoginCookie,
+} from "../ui/pending-login";
+import { sanitizeReturnTo } from "../ui/return-to";
+import { CODE_DIGITS } from "../verifiers/email-code/code";
+import { CODE_TTL_SECONDS, issueCode } from "../verifiers/email-code/issue";
+import { verifyAndResolvePrincipal } from "../verifiers/email-code/principal";
 
 type AuthEnv = {
-  Bindings: MailEnv & {
-    DB: D1Database;
-    /** 宛先とコードの鍵つきハッシュの鍵（Workers の秘密の値。src/verifiers/email-code/issue.ts） */
-    EMAIL_HASH_KEY?: string;
-  };
+  Bindings: MailEnv &
+    PrincipalsEnv & {
+      DB: D1Database;
+      /** 宛先とコードの鍵つきハッシュの鍵（Workers の秘密の値。src/verifiers/email-code/issue.ts） */
+      EMAIL_HASH_KEY?: string;
+    };
   Variables: {
     /** 送信の中身。前で入れてあればそれを使い、なければ設定の `MAILER` から選ぶ（テストで差し替える口） */
     mail?: MailSender;
+    /** 主体の台帳。前で入れてあればそれを使い、なければ設定の `PRINCIPALS_BACKEND` から選ぶ（テストで差し替える口） */
+    ledger?: PrincipalLedger;
   };
 };
 
@@ -30,18 +48,39 @@ export const auth = new Hono<AuthEnv>();
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+$/;
 const EMAIL_MAX_LENGTH = 254;
 
-// メールアドレスの入力の画面
+/** 確認コードとして受け付ける形。形が違うときは、入力の回数を数えずに断る */
+const CODE_PATTERN = new RegExp(`^[0-9]{${CODE_DIGITS}}$`);
+
+/**
+ * セッションの絶対の有効期限（秒）。〔案〕7日。最終の長さは PR のレビューで決める。
+ * 無操作での失効と同時の上限は、台帳から受けた数字で別に守る（今-12a、今-12b）。
+ */
+export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
+
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+const requireHashKey = (key: string | undefined): string => {
+  if (!key) throw new Error("EMAIL_HASH_KEY が空です");
+  return key;
+};
+
+// メールアドレスの入力の画面。`?return_to=` の戻り先は、検証してから隠し項目に入れて引き継ぐ
 auth.get("/login", async (c) => {
   const csrfToken = issueCsrfToken(c);
+  const returnTo = sanitizeReturnTo(c.req.query(RETURN_TO_FIELD_NAME));
   // CSRF のトークンを入れた画面なので、途中のキャッシュに残さない
   c.header("Cache-Control", "no-store");
-  return c.html(await renderPage(LoginPage({ csrfToken })));
+  return c.html(await renderPage(LoginPage({ csrfToken, returnTo })));
 });
 
 // メールアドレスを受け、確認コードを発行して、コードの入力の画面に送る
 auth.post("/login", csrfProtection(), async (c) => {
   const form = await c.req.parseBody();
   const email = typeof form.email === "string" ? form.email.trim() : "";
+  const returnToField = form[RETURN_TO_FIELD_NAME];
+  const returnTo = sanitizeReturnTo(
+    typeof returnToField === "string" ? returnToField : null,
+  );
 
   // 断ったときは、入力の画面を文言つきで返し直す（トークンも作り直す）
   const retry = async (
@@ -52,7 +91,7 @@ auth.post("/login", csrfProtection(), async (c) => {
     const csrfToken = issueCsrfToken(c);
     c.header("Cache-Control", "no-store");
     return c.html(
-      await renderPage(LoginPage({ csrfToken, error, email: value })),
+      await renderPage(LoginPage({ csrfToken, error, email: value, returnTo })),
       status,
     );
   };
@@ -65,8 +104,7 @@ auth.post("/login", csrfProtection(), async (c) => {
     return retry("メールアドレスの形が正しくありません。", 400);
   }
 
-  const hashKey = c.env.EMAIL_HASH_KEY;
-  if (!hashKey) throw new Error("EMAIL_HASH_KEY が空です");
+  const hashKey = requireHashKey(c.env.EMAIL_HASH_KEY);
 
   const result = await issueCode(email, {
     db: c.env.DB,
@@ -84,14 +122,121 @@ auth.post("/login", csrfProtection(), async (c) => {
           503,
         );
   }
+  // どの宛先のコードかと戻り先を、暗号化したクッキーで /auth/code に引き継ぐ（URL には入れない）
+  await setPendingLoginCookie(c, { email, returnTo }, hashKey, {
+    now: nowSeconds(),
+    ttlSeconds: CODE_TTL_SECONDS,
+  });
   return c.redirect("/auth/code", 303);
 });
 
-// 確認コードの入力の画面。POST の処理（コードの検証）は今-15e で足す
+// 確認コードの入力の画面
 auth.get("/code", async (c) => {
   const csrfToken = issueCsrfToken(c);
   c.header("Cache-Control", "no-store");
   return c.html(await renderPage(CodePage({ csrfToken })));
+});
+
+/** コードを確かめられなかったときの文言 */
+const CODE_RETRY_MESSAGES = {
+  format: `確認のコードは${CODE_DIGITS}けたの数字で入れてください。`,
+  mismatch:
+    "確認のコードが違います。メールに書かれたコードをもう一度お確かめください。",
+  restart:
+    "このコードは使えなくなりました（期限切れ、使用済み、または新しいコードを送ったため）。メールアドレスを入れ直して、新しいコードを受け取ってください。",
+  too_many_attempts:
+    "コードを続けて間違えたため、このコードは使えなくなりました。メールアドレスを入れ直して、新しいコードを受け取ってください。",
+  no_pending:
+    "ログインの途中の情報が見つかりません（時間が経ったか、別のブラウザで開いたため）。メールアドレスを入れ直してください。",
+  identity_disabled:
+    "このメールアドレスでは、今はログインできません。お問い合わせの窓口にご連絡ください。",
+  unavailable:
+    "今はログインを続けられません。しばらく待ってからもう一度お試しください。",
+} as const;
+
+// CSRF とコードを確かめ、主体を引き当て、セッションを作ってクッキーを付け、戻り先に送る
+auth.post("/code", csrfProtection(), async (c) => {
+  // セッションはサービスごと。要求元のサービスがわからないと作れない（docs/contract.md の 1.3）
+  const service = c.req.header(SERVICE_HEADER);
+  if (!service) return c.text("Bad Request", 400);
+
+  const hashKey = requireHashKey(c.env.EMAIL_HASH_KEY);
+  const now = nowSeconds();
+
+  // 断ったときは、コードの入力の画面を文言つきで返し直す（トークンも作り直す）。
+  // 続けられない理由なら、途中の情報のクッキーも消す
+  const retry = async (
+    error: string,
+    status: 400 | 403 | 503,
+    options: { clearPending?: boolean } = {},
+  ) => {
+    if (options.clearPending) clearPendingLoginCookie(c);
+    const csrfToken = issueCsrfToken(c);
+    c.header("Cache-Control", "no-store");
+    return c.html(await renderPage(CodePage({ csrfToken, error })), status);
+  };
+
+  const pending = await readPendingLoginCookie(c, hashKey, now);
+  if (!pending) {
+    return retry(CODE_RETRY_MESSAGES.no_pending, 400, { clearPending: true });
+  }
+
+  const form = await c.req.parseBody();
+  const code = typeof form.code === "string" ? form.code.trim() : "";
+  if (!CODE_PATTERN.test(code)) return retry(CODE_RETRY_MESSAGES.format, 400);
+
+  const result = await verifyAndResolvePrincipal(pending.email, code, {
+    db: c.env.DB,
+    hashKey,
+    ledger: c.get("ledger") ?? selectPrincipalLedger(c.env),
+    service,
+    now: () => now,
+  });
+  if (!result.ok) {
+    switch (result.reason) {
+      case "mismatch":
+        return retry(CODE_RETRY_MESSAGES.mismatch, 400);
+      case "too_many_attempts":
+        return retry(CODE_RETRY_MESSAGES.too_many_attempts, 400, {
+          clearPending: true,
+        });
+      case "identity_disabled":
+        return retry(CODE_RETRY_MESSAGES.identity_disabled, 403, {
+          clearPending: true,
+        });
+      case "ledger_error":
+        return retry(CODE_RETRY_MESSAGES.unavailable, 503);
+      default:
+        // not_found、expired、consumed、superseded
+        return retry(CODE_RETRY_MESSAGES.restart, 400, { clearPending: true });
+    }
+  }
+
+  const session = await new SessionStore(c.env.DB, { now: () => now }).create({
+    sub: result.principalId,
+    service,
+    amr: "email_code",
+    authTime: now,
+    ttlSeconds: SESSION_TTL_SECONDS,
+  });
+  await recordEvent(c.env.DB, {
+    type: "login",
+    principalId: result.principalId,
+    service,
+    method: "email_code",
+    result: "success",
+    occurredAt: now,
+  });
+
+  clearPendingLoginCookie(c);
+  c.header(
+    "Set-Cookie",
+    buildSessionCookie(session.token, { maxAgeSeconds: SESSION_TTL_SECONDS }),
+    { append: true },
+  );
+  c.header("Cache-Control", "no-store");
+  // 戻り先は、クッキーから開いた値でも、送る前にもう一度検証する
+  return c.redirect(sanitizeReturnTo(pending.returnTo), 303);
 });
 
 // ログアウトの確認の画面。GET では何も変えない（リンクの先読みなどで切れないように）

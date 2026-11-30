@@ -6,15 +6,22 @@ import { Layout } from "./layout";
 type CodePageProps = {
   /** フォームの隠し項目に入れる CSRF のトークン（src/ui/csrf.ts の issueCsrfToken） */
   csrfToken: string;
+  /** 断ったときの文言（コードの誤り、期限切れなど）。POST /auth/code で入れる */
+  error?: string;
 };
 
-/** 確認コードの入力の画面（GET /auth/code）。送信の処理（POST）は今-15e。 */
-export const CodePage = ({ csrfToken }: CodePageProps) => (
+/** 確認コードの入力の画面（GET /auth/code）。断ったときは POST /auth/code も文言つきで返す。 */
+export const CodePage = ({ csrfToken, error }: CodePageProps) => (
   <Layout title="確認のコード">
     <h1 class={classes.heading}>確認のコード</h1>
     <p class={classes.lead}>
       メールでお送りした{CODE_DIGITS}けたのコードを入れてください。
     </p>
+    {error && (
+      <p class={classes.lead} role="alert">
+        {error}
+      </p>
+    )}
     <form method="post" action="/auth/code">
       <input type="hidden" name={CSRF_FIELD_NAME} value={csrfToken} />
       <div class={classes.field}>

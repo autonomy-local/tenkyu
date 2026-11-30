@@ -2,6 +2,9 @@ import { CSRF_FIELD_NAME } from "./csrf";
 import { classes } from "./generated/styles";
 import { Layout } from "./layout";
 
+/** 戻り先を入れる、クエリと隠し項目の名前 */
+export const RETURN_TO_FIELD_NAME = "return_to";
+
 type LoginPageProps = {
   /** フォームの隠し項目に入れる CSRF のトークン（src/ui/csrf.ts の issueCsrfToken） */
   csrfToken: string;
@@ -9,10 +12,17 @@ type LoginPageProps = {
   error?: string;
   /** 入れ直すときに、前に入れた値を残す */
   email?: string;
+  /** ログインのあとの戻り先（sanitizeReturnTo を通した値）。隠し項目で POST /auth/login に渡す */
+  returnTo?: string;
 };
 
 /** メールアドレスの入力の画面（GET /auth/login）。断ったときは POST /auth/login も文言つきで返す。 */
-export const LoginPage = ({ csrfToken, error, email }: LoginPageProps) => (
+export const LoginPage = ({
+  csrfToken,
+  error,
+  email,
+  returnTo,
+}: LoginPageProps) => (
   <Layout title="ログイン">
     <h1 class={classes.heading}>ログイン</h1>
     <p class={classes.lead}>
@@ -25,6 +35,9 @@ export const LoginPage = ({ csrfToken, error, email }: LoginPageProps) => (
     )}
     <form method="post" action="/auth/login">
       <input type="hidden" name={CSRF_FIELD_NAME} value={csrfToken} />
+      {returnTo && returnTo !== "/" && (
+        <input type="hidden" name={RETURN_TO_FIELD_NAME} value={returnTo} />
+      )}
       <div class={classes.field}>
         <label class={classes.label} for="email">
           メールアドレス
