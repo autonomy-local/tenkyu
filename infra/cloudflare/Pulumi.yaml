@@ -1,0 +1,7 @@
+name: tenkyu-cloudflare
+description: Tenkyu を Cloudflare に立てるための構成（D1）。Worker のコードの配備は wrangler（docs/deploy.md）
+runtime:
+  name: nodejs
+  options:
+    typescript: true
+main: index.ts
