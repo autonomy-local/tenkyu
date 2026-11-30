@@ -22,6 +22,8 @@
 - 仮のサービスは `vitest.config.ts` の `miniflare.workers` に置き、ビルドせずにそのまま読み込みます。TypeScript でなく JavaScript で書きます
 - 仮のサービスの `TENKYU` は、テストの中の Tenkyu の名前 `vitest-pool-workers-runner-tenkyu` に結びます。この名前は `test.name`（`tenkyu`）から決まるので、`test.name` を変えたら合わせて直します
 - 仮のサービスに口を足すときは、`test/fixtures/service/index.js` にパスを足し、`test/` にテストを置きます。例は `test/service-binding.test.ts`（`/healthz` を呼ぶ）
+- 仮のサービスは、呼ぶ側の手本として `/auth/*` を Tenkyu にそのまま転送し（`X-Tenkyu-Service` を付ける）、`GET /me` でクッキーのセッションを検証して、有効な結果を約束の秒数（`VERIFY_RESULT_CACHE_TTL_SECONDS`）だけ覚えます。応答の `X-Fixture-Cache`（`hit`・`miss`）で、Tenkyu を呼んだかがわかります。例は `test/service-auth-forward.test.ts`
+- 仮のサービスは src/ を import できないので、使う値（クッキーの名前など）を写して持ちます。`GET /__config` で、src/ の正本と同じかをテストで確かめます
 
 ## 仮の台帳
 
