@@ -100,3 +100,97 @@ describe("SessionStore", () => {
     }
   });
 });
+
+describe("SessionStore の記録（auth_events）", () => {
+  type EventRow = {
+    event_type: string;
+    sub: string | null;
+    service: string;
+    amr: string | null;
+    result: string;
+    created_at: number;
+  };
+  const events = async (): Promise<EventRow[]> =>
+    (
+      await env.DB.prepare(
+        "SELECT event_type, sub, service, amr, result, created_at FROM auth_events ORDER BY created_at, event_type",
+      ).all<EventRow>()
+    ).results;
+
+  beforeEach(async () => {
+    await env.DB.prepare("DELETE FROM auth_events").run();
+  });
+
+  it("作成は login として残る", async () => {
+    await store().create(input);
+    expect(await events()).toEqual([
+      {
+        event_type: "login",
+        sub: "p-1",
+        service: "engawa",
+        amr: "email_code",
+        result: "success",
+        created_at: 1_700_000_000,
+      },
+    ]);
+  });
+
+  it("ログアウトは logout として残る", async () => {
+    const created = await store().create(input);
+    now += 60;
+    await store().logout(created.token, "engawa");
+    expect((await events()).at(-1)).toEqual({
+      event_type: "logout",
+      sub: "p-1",
+      service: "engawa",
+      amr: "email_code",
+      result: "success",
+      created_at: 1_700_000_060,
+    });
+  });
+
+  it("失効は session_revoke として残る", async () => {
+    const created = await store().create(input);
+    now += 120;
+    await store().revoke(created.id);
+    expect((await events()).at(-1)).toEqual({
+      event_type: "session_revoke",
+      sub: "p-1",
+      service: "engawa",
+      amr: "email_code",
+      result: "success",
+      created_at: 1_700_000_120,
+    });
+  });
+
+  it("失効させるものがなかったログアウトと失効は残さない", async () => {
+    const created = await store().create(input);
+    await store().logout("no-such-token", "engawa");
+    await store().logout(created.token, "bunko");
+    await store().revoke("no-such-id");
+    expect((await events()).map((e) => e.event_type)).toEqual(["login"]);
+
+    await store().revoke(created.id);
+    await store().revoke(created.id);
+    await store().logout(created.token, "engawa");
+    expect((await events()).map((e) => e.event_type)).toEqual([
+      "login",
+      "session_revoke",
+    ]);
+  });
+
+  it("記録に平文のトークンを入れない", async () => {
+    const created = await store().create(input);
+    await store().logout(created.token, "engawa");
+    const rows = (
+      await env.DB.prepare("SELECT * FROM auth_events").all<
+        Record<string, unknown>
+      >()
+    ).results;
+    for (const row of rows) {
+      for (const value of Object.values(row)) {
+        expect(String(value)).not.toContain(created.token);
+      }
+    }
+  });
+});
