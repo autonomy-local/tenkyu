@@ -22,6 +22,7 @@ const postLogout = (options: {
   sessionToken?: string;
   cookieCsrf?: string;
   formCsrf?: string;
+  withService?: boolean;
 }) => {
   const cookies: string[] = [];
   if (options.cookieCsrf !== undefined)
@@ -31,15 +32,12 @@ const postLogout = (options: {
   const body = new URLSearchParams();
   if (options.formCsrf !== undefined)
     body.set(CSRF_FIELD_NAME, options.formCsrf);
-  return SELF.fetch(URL_LOGOUT, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Cookie: cookies.join("; "),
-      [SERVICE_HEADER]: SERVICE,
-    },
-    body,
-  });
+  const headers: Record<string, string> = {
+    "Content-Type": "application/x-www-form-urlencoded",
+    Cookie: cookies.join("; "),
+  };
+  if (options.withService !== false) headers[SERVICE_HEADER] = SERVICE;
+  return SELF.fetch(URL_LOGOUT, { method: "POST", headers, body });
 };
 
 /** 応答の Set-Cookie のうち、セッションのクッキーのもの */
@@ -131,6 +129,23 @@ describe("POST /auth/logout", () => {
       formCsrf: CSRF,
     });
     const result = await new SessionStore(env.DB).verify(other.token, SERVICE);
+    expect(result.valid).toBe(true);
+  });
+
+  it("X-Tenkyu-Service がないと 400 で、セッションもクッキーもそのまま", async () => {
+    const session = await createSession();
+    const response = await postLogout({
+      sessionToken: session.token,
+      cookieCsrf: CSRF,
+      formCsrf: CSRF,
+      withService: false,
+    });
+    expect(response.status).toBe(400);
+    expect(sessionSetCookie(response)).toBeUndefined();
+    const result = await new SessionStore(env.DB).verify(
+      session.token,
+      SERVICE,
+    );
     expect(result.valid).toBe(true);
   });
 

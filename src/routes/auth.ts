@@ -28,9 +28,12 @@ auth.get("/logout", async (c) => {
 // CSRF を確かめてから、この端末のセッションを失効させ、クッキーを消す。
 // ほかの端末のセッションには触れない（Issue #111 の「やらないこと」）
 auth.post("/logout", csrfProtection(), async (c) => {
-  const token = readSessionCookie(c.req.raw);
+  // 要求元のサービスがわからないと失効させられない（docs/contract.md の 1.3 で必須）。
+  // 失効させずに「ログアウトしました」と見せないよう、クッキーも消さずに断る
   const service = c.req.header(SERVICE_HEADER);
-  if (token && service) {
+  if (!service) return c.text("Bad Request", 400);
+  const token = readSessionCookie(c.req.raw);
+  if (token) {
     await new SessionStore(c.env.DB).logout(token, service);
   }
   // 失効させる行がなくても（期限切れ・別のサービス・クッキーなし）、クッキーは消す
