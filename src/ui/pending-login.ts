@@ -11,6 +11,13 @@ export const PENDING_LOGIN_COOKIE_NAME = "__Host-tenkyu_login";
 const KEY_INFO = "tenkyu/pending-login/v1";
 const IV_BYTES = 12;
 
+/**
+ * クッキーに入れる戻り先の長さの上限（文字数）。sanitizeReturnTo の値は ASCII なので、バイト数と同じ。
+ * メールアドレス（254 まで）と合わせて暗号化・Base64URL にしても、ブラウザのクッキーの上限（4096 バイト）に収まるようにする。
+ * 超える戻り先は `/` に置き換える
+ */
+export const MAX_RETURN_TO_LENGTH = 2048;
+
 export type PendingLogin = {
   /** コードを送った宛先（メールアドレス） */
   email: string;
@@ -129,8 +136,10 @@ export const setPendingLoginCookie = async (
   secret: string,
   options: { now: number; ttlSeconds: number },
 ): Promise<void> => {
+  const returnTo =
+    pending.returnTo.length > MAX_RETURN_TO_LENGTH ? "/" : pending.returnTo;
   const value = await sealPendingLogin(
-    pending,
+    { ...pending, returnTo },
     secret,
     options.now + options.ttlSeconds,
   );

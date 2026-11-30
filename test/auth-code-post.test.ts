@@ -9,6 +9,7 @@ import { SESSION_COOKIE_NAME } from "../src/sessions/cookie";
 import { SessionStore } from "../src/sessions/store";
 import { CSRF_COOKIE_NAME } from "../src/ui/csrf";
 import {
+  MAX_RETURN_TO_LENGTH,
   openPendingLogin,
   PENDING_LOGIN_COOKIE_NAME,
   sealPendingLogin,
@@ -248,6 +249,33 @@ describe("POST /auth/code：戻り先", () => {
     expect(done.headers.get("Location")).toBe("/");
   });
 
+  it("長すぎる戻り先は / に置き換え、途中の情報のクッキーをブラウザの上限に収める", async () => {
+    const browser = new Browser();
+    const longPath = `/${"a".repeat(4000)}`;
+    const response = await browser.submit(
+      `/auth/login?return_to=${encodeURIComponent(longPath)}`,
+      "/auth/login",
+      { email: `${"a".repeat(64)}@${"b".repeat(180)}.example` },
+    );
+    expect(response.status).toBe(303);
+    const setCookie =
+      response.headers
+        .getSetCookie()
+        .find((value) => value.startsWith(`${PENDING_LOGIN_COOKIE_NAME}=`)) ??
+      "";
+    expect(new TextEncoder().encode(setCookie).byteLength).toBeLessThan(4096);
+    const done = await submitCode(browser, codeFromMail());
+    expect(done.headers.get("Location")).toBe("/");
+  });
+
+  it("上限ちょうどの長さの戻り先は、そのまま戻る", async () => {
+    const browser = new Browser();
+    const path = `/${"a".repeat(MAX_RETURN_TO_LENGTH - 1)}`;
+    await startLogin(browser, `/auth/login?return_to=${path}`);
+    const response = await submitCode(browser, codeFromMail());
+    expect(response.headers.get("Location")).toBe(path);
+  });
+
   it("戻り先を付けずに始めたときは / に戻る", async () => {
     const browser = new Browser();
     await startLogin(browser);
@@ -387,7 +415,10 @@ describe("POST /auth/code：断るとき", () => {
     await startLogin(browser);
     const response = await submitCode(browser, codeFromMail());
     expect(response.status).toBe(503);
+    expect(await response.text()).toContain("新しいコードを受け取ってください");
     expect(await countRows("sessions")).toBe(0);
+    // コードは使用済みなので、途中の情報も消して入れ直しに向ける
+    expect(browser.cookies.has(PENDING_LOGIN_COOKIE_NAME)).toBe(false);
   });
 });
 

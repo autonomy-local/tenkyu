@@ -151,7 +151,7 @@ const CODE_RETRY_MESSAGES = {
   identity_disabled:
     "このメールアドレスでは、今はログインできません。お問い合わせの窓口にご連絡ください。",
   unavailable:
-    "今はログインを続けられません。しばらく待ってからもう一度お試しください。",
+    "今はログインを続けられませんでした。しばらく待ってから、メールアドレスを入れ直して新しいコードを受け取ってください。",
 } as const;
 
 // CSRF とコードを確かめ、主体を引き当て、セッションを作ってクッキーを付け、戻り先に送る
@@ -205,7 +205,10 @@ auth.post("/code", csrfProtection(), async (c) => {
           clearPending: true,
         });
       case "ledger_error":
-        return retry(CODE_RETRY_MESSAGES.unavailable, 503);
+        // コードは照合の時点で使用済みになっているので、同じコードでは続けられない
+        return retry(CODE_RETRY_MESSAGES.unavailable, 503, {
+          clearPending: true,
+        });
       default:
         // not_found、expired、consumed、superseded
         return retry(CODE_RETRY_MESSAGES.restart, 400, { clearPending: true });
