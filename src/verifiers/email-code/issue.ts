@@ -1,3 +1,5 @@
+import { recordEvent } from "../../events/record";
+import type { EventResult, EventType } from "../../events/types";
 import type { MailSender } from "../../mail/types";
 import { generateCode, hashCode } from "./code";
 
@@ -21,6 +23,11 @@ export type IssueCodeOptions = {
   newId?: () => string;
   /** コードを作る関数。既定は generateCode */
   newCode?: () => string;
+  /**
+   * ログインしようとしているサービスの名前。指定すると、発行と送信の段階を auth_events に残す
+   * （記録にはメールアドレスとコードを入れない。docs/events.md）
+   */
+  service?: string;
 };
 
 export type IssueCodeResult =
@@ -45,6 +52,16 @@ export const issueCode = async (
 ): Promise<IssueCodeResult> => {
   const now = (options.now ?? (() => Math.floor(Date.now() / 1000)))();
   const destinationHash = await hashDestination(email, options.hashKey);
+  const record = async (type: EventType, result: EventResult) => {
+    if (options.service === undefined) return;
+    await recordEvent(options.db, {
+      type,
+      service: options.service,
+      method: "email_code",
+      result,
+      occurredAt: now,
+    });
+  };
 
   for (const limit of ISSUE_RATE_LIMITS) {
     const row = await options.db
@@ -53,8 +70,10 @@ export const issueCode = async (
       )
       .bind(destinationHash, now - limit.windowSeconds)
       .first<{ n: number }>();
-    if ((row?.n ?? 0) >= limit.max)
+    if ((row?.n ?? 0) >= limit.max) {
+      await record("code_issue", "failure");
       return { ok: false, reason: "rate_limited" };
+    }
   }
 
   const code = (options.newCode ?? generateCode)();
@@ -72,12 +91,15 @@ export const issueCode = async (
       now,
     )
     .run();
+  await record("code_issue", "success");
 
   const sent = await options.mail.send({
     to: normalizeDestination(email),
     subject: "ログインの確認コード",
     text: `確認コードは ${code} です。\n${CODE_TTL_SECONDS / 60}分のあいだ使えます。心当たりがなければ、このメールは捨ててください。`,
   });
-  if (sent.status !== "accepted") return { ok: false, reason: "send_failed" };
+  const accepted = sent.status === "accepted";
+  await record("code_send", accepted ? "success" : "failure");
+  if (!accepted) return { ok: false, reason: "send_failed" };
   return { ok: true, id, expiresAt };
 };
