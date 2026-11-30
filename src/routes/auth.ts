@@ -52,7 +52,7 @@ const EMAIL_MAX_LENGTH = 254;
 const CODE_PATTERN = new RegExp(`^[0-9]{${CODE_DIGITS}}$`);
 
 /**
- * セッションの絶対の有効期限（秒）。〔案〕7日。最終の長さは PR のレビューで決める。
+ * セッションの絶対の有効期限（秒）。7日（PR #224 のレビューで決めた）。
  * 無操作での失効と同時の上限は、台帳から受けた数字で別に守る（今-12a、今-12b）。
  */
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
