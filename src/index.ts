@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { type AdminHostBindings, adminHostOnly } from "./admin/host";
 import { purgeExpired, type RetentionEnv, retentionFromEnv } from "./retention";
 import { auth } from "./routes/auth";
+import { contract } from "./routes/contract";
 
 type Bindings = AdminHostBindings & RetentionEnv & { DB: D1Database };
 
@@ -13,6 +14,9 @@ app.get("/healthz", (c) => {
 
 // ログインの画面（src/routes/auth.ts）
 app.route("/auth", auth);
+
+// 各サービスが Service Binding で呼ぶ、検証とログアウトの口（src/routes/contract.ts、docs/contract.md）
+app.route("/sessions", contract);
 
 // 管理の口は、管理用のホスト名の要求でだけ受ける（src/admin/host.ts）
 app.use("/admin/api/*", adminHostOnly());
