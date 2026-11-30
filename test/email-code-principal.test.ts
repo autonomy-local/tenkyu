@@ -69,9 +69,15 @@ const summary = (rows: EventRow[]) =>
  */
 const expectNoInputValues = (rows: EventRow[], codes: string[]) => {
   for (const row of rows)
-    expect(Object.keys(row).sort()).toEqual(
-      ["amr", "created_at", "event_type", "id", "result", "service", "sub"],
-    );
+    expect(Object.keys(row).sort()).toEqual([
+      "amr",
+      "created_at",
+      "event_type",
+      "id",
+      "result",
+      "service",
+      "sub",
+    ]);
   const dumped = JSON.stringify(
     rows.map(({ id: _id, created_at: _at, ...rest }) => rest),
   ).toLowerCase();
@@ -135,9 +141,7 @@ describe("verifyAndResolvePrincipal", () => {
     await issue();
     const first = await verify();
     if (!first.ok) throw new Error(`1回目に失敗：${first.reason}`);
-    const row = await env.DB.prepare(
-      "SELECT id FROM identities WHERE sub = ?",
-    )
+    const row = await env.DB.prepare("SELECT id FROM identities WHERE sub = ?")
       .bind(first.principalId)
       .first<{ id: string }>();
     if (!row) throw new Error("行がない");

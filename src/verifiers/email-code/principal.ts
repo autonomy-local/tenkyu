@@ -34,10 +34,7 @@ export type VerifyAndResolveResult =
   | { ok: false; reason: VerifyEmailCodeFailure | ResolvePrincipalFailure };
 
 /** 無効化した行も含めて、メールアドレスの行があり、無効化されているか */
-const isDisabled = async (
-  db: D1Database,
-  subject: string,
-): Promise<boolean> =>
+const isDisabled = async (db: D1Database, subject: string): Promise<boolean> =>
   (await db
     .prepare(
       "SELECT 1 FROM identities WHERE provider = ? AND provider_subject = ? AND disabled_at IS NOT NULL",
