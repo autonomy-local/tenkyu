@@ -1,10 +1,14 @@
 import { Hono } from "hono";
+import { SERVICE_HEADER } from "../contract";
 import { type MailEnv, selectMailSender } from "../mail";
 import type { MailSender } from "../mail/types";
+import { buildClearSessionCookie, readSessionCookie } from "../sessions/cookie";
+import { SessionStore } from "../sessions/store";
 import { CodePage } from "../ui/code";
 import { csrfProtection, issueCsrfToken } from "../ui/csrf";
 import { renderPage } from "../ui/layout";
 import { LoginPage } from "../ui/login";
+import { LoggedOutPage, LogoutPage } from "../ui/logout";
 import { issueCode } from "../verifiers/email-code/issue";
 
 type AuthEnv = {
@@ -88,4 +92,28 @@ auth.get("/code", async (c) => {
   const csrfToken = issueCsrfToken(c);
   c.header("Cache-Control", "no-store");
   return c.html(await renderPage(CodePage({ csrfToken })));
+});
+
+// ログアウトの確認の画面。GET では何も変えない（リンクの先読みなどで切れないように）
+auth.get("/logout", async (c) => {
+  const csrfToken = issueCsrfToken(c);
+  c.header("Cache-Control", "no-store");
+  return c.html(await renderPage(LogoutPage({ csrfToken })));
+});
+
+// CSRF を確かめてから、この端末のセッションを失効させ、クッキーを消す。
+// ほかの端末のセッションには触れない（Issue #111 の「やらないこと」）
+auth.post("/logout", csrfProtection(), async (c) => {
+  // 要求元のサービスがわからないと失効させられない（docs/contract.md の 1.3 で必須）。
+  // 失効させずに「ログアウトしました」と見せないよう、クッキーも消さずに断る
+  const service = c.req.header(SERVICE_HEADER);
+  if (!service) return c.text("Bad Request", 400);
+  const token = readSessionCookie(c.req.raw);
+  if (token) {
+    await new SessionStore(c.env.DB).logout(token, service);
+  }
+  // 失効させる行がなくても（期限切れ・別のサービス・クッキーなし）、クッキーは消す
+  c.header("Set-Cookie", buildClearSessionCookie(), { append: true });
+  c.header("Cache-Control", "no-store");
+  return c.html(await renderPage(LoggedOutPage()));
 });
