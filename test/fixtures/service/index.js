@@ -1,8 +1,103 @@
 // テスト用の仮のサービス（engawa や Bunko の代わり）。Service Binding（TENKYU）で Tenkyu を呼ぶ。
 // vitest.config.ts の miniflare.workers で、ビルドせずにそのまま読み込む。
+// ビルドしないので src/ を import できない。次の値は src/ の正本に合わせ、test/service-auth-forward.test.ts で確かめる
+
+/** このサービスの識別子（docs/contract.md の 1.1〜1.3 の `service`） */
+const SERVICE = "fixture";
+/** `/auth/*` の転送で要求元を伝えるヘッダー（src/contract の SERVICE_HEADER） */
+const SERVICE_HEADER = "X-Tenkyu-Service";
+/** セッションのクッキーの名前（src/sessions/cookie.ts の SESSION_COOKIE_NAME） */
+const SESSION_COOKIE_NAME = "__Host-tenkyu_session";
+/** 検証の結果を覚えておいてよい秒数（src/contract の VERIFY_RESULT_CACHE_TTL_SECONDS、docs/contract.md の3） */
+const VERIFY_RESULT_CACHE_TTL_SECONDS = 60;
+
+/**
+ * 検証の結果を覚えておく所（トークン → { result, until }）。until はミリ秒。
+ * 有効（valid: true）の結果だけを覚える。失敗は覚えず、次の要求で Tenkyu に聞き直す
+ */
+const verifyCache = new Map();
+
+/** 要求の Cookie のヘッダーから、セッションのトークンを読む。なければ null */
+const readSessionCookie = (request) => {
+  const header = request.headers.get("Cookie");
+  if (!header) return null;
+  for (const pair of header.split(";")) {
+    const index = pair.indexOf("=");
+    if (index === -1) continue;
+    if (pair.slice(0, index).trim() !== SESSION_COOKIE_NAME) continue;
+    const value = pair.slice(index + 1).trim();
+    return value === "" ? null : value;
+  }
+  return null;
+};
+
+/**
+ * トークンを Tenkyu の検証の口で確かめる。覚えておいてよい時間の間は、Tenkyu を呼ばずに覚えた結果を返す。
+ * 覚える期限は、覚えてから TTL 秒後と、セッションの期限（expires_at）の早いほう
+ */
+const verifyWithCache = async (env, token) => {
+  const now = Date.now();
+  const cached = verifyCache.get(token);
+  if (cached && now < cached.until) return { result: cached.result, hit: true };
+  verifyCache.delete(token);
+
+  const response = await env.TENKYU.fetch(
+    "https://tenkyu.internal/sessions/verify",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, service: SERVICE }),
+    },
+  );
+  const result = await response.json();
+  if (result.valid === true) {
+    const until = Math.min(
+      now + VERIFY_RESULT_CACHE_TTL_SECONDS * 1000,
+      result.expires_at * 1000,
+    );
+    verifyCache.set(token, { result, until });
+  }
+  return { result, hit: false };
+};
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/__config") {
+      // 上の値が src/ の正本と食い違っていないかを、テストから確かめるための口
+      return Response.json({
+        service: SERVICE,
+        serviceHeader: SERVICE_HEADER,
+        sessionCookieName: SESSION_COOKIE_NAME,
+        verifyResultCacheTtlSeconds: VERIFY_RESULT_CACHE_TTL_SECONDS,
+      });
+    }
+    if (url.pathname.startsWith("/auth/")) {
+      // ログインの画面と流れ（docs/contract.md の 1.3）は、元の要求をそのまま Tenkyu に転送し、応答もそのまま返す。
+      // 要求元のヘッダーは利用者が付けたものを使わず、このサービスの識別子で上書きする。
+      // リダイレクトはたどらず、Set-Cookie ごと利用者に返す
+      const headers = new Headers(request.headers);
+      headers.set(SERVICE_HEADER, SERVICE);
+      return env.TENKYU.fetch(
+        new Request(request, { headers, redirect: "manual" }),
+      );
+    }
+    if (request.method === "GET" && url.pathname === "/me") {
+      // ブラウザのクッキーで、ログイン済みかを確かめる（検証の結果を覚えておく）。
+      // X-Fixture-Cache で、覚えた結果を使ったか（hit）、Tenkyu に聞いたか（miss）をテストに見せる
+      const token = readSessionCookie(request);
+      if (!token) {
+        return Response.json(
+          { valid: false, reason: "unknown" },
+          { status: 401, headers: { "X-Fixture-Cache": "none" } },
+        );
+      }
+      const { result, hit } = await verifyWithCache(env, token);
+      return Response.json(result, {
+        status: result.valid === true ? 200 : 401,
+        headers: { "X-Fixture-Cache": hit ? "hit" : "miss" },
+      });
+    }
     if (url.pathname === "/tenkyu/healthz") {
       // Service Binding の URL のホストは使われない。パスだけが Tenkyu に届く
       const response = await env.TENKYU.fetch(
