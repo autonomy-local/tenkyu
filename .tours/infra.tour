@@ -17,6 +17,11 @@
       "file": "wrangler.toml",
       "pattern": "^preview_urls = false",
       "description": "Preview/Version URL（workers.dev 上のプレビュー）も止める。Wrangler 3 系では workers_dev = false でも既定で有効になるため、明示する。"
+    },
+    {
+      "file": "wrangler.toml",
+      "pattern": "^run_worker_first = true",
+      "description": "管理画面（admin-ui/dist）の静的な配信。どの要求もまず Worker を通し、管理用のホスト名と Access の JWT を確かめてから /admin/* でだけ返す（src/admin/ui.ts）。false にすると、ほかのホスト名からも静的なファイルが直に返る。"
     }
   ]
 }
