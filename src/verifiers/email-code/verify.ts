@@ -22,7 +22,9 @@ export type VerifyEmailCodeFailure =
   /** 入力の回数の上限に達している */
   | "too_many_attempts"
   /** コードが一致しない */
-  | "mismatch";
+  | "mismatch"
+  /** 照合のあいだに、同じ宛先へ新しいコードが発行された */
+  | "superseded";
 
 export type VerifyEmailCodeResult =
   | { ok: true; id: string }
@@ -38,14 +40,16 @@ type CodeRow = {
 
 const COLUMNS = "id, code_hash, expires_at, attempt_count, consumed_at";
 
+/** 宛先に最後に発行したコードの id を返す副問い合わせ（宛先のハッシュを1つ束縛する） */
+const LATEST_ID =
+  "SELECT id FROM email_codes WHERE destination_hash = ? ORDER BY created_at DESC, rowid DESC LIMIT 1";
+
 const latestCode = (
   db: D1Database,
   destinationHash: string,
 ): Promise<CodeRow | null> =>
   db
-    .prepare(
-      `SELECT ${COLUMNS} FROM email_codes WHERE destination_hash = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-    )
+    .prepare(`SELECT ${COLUMNS} FROM email_codes WHERE id = (${LATEST_ID})`)
     .bind(destinationHash)
     .first<CodeRow>();
 
@@ -70,6 +74,7 @@ const unusableReason = (
  * 宛先に届いたコードを確かめる。照合するのは、その宛先に最後に発行したコードだけ。
  * 照合の前に入力の回数を1つ増やし（上限で無効）、一致したら使用済みにする（一度だけ）。
  * 回数の加算と使用済みへの書き換えは条件つきの UPDATE で行い、同時の入力でも上限と一度きりを越えない。
+ * 使用済みにする UPDATE は、その行がまだ宛先の最新のコードであることも同じ文で確かめる。
  * 宛先とコードはログに出さない（docs/events.md）。
  */
 export const verifyEmailCode = async (
@@ -103,10 +108,17 @@ export const verifyEmailCode = async (
 
   const consumed = await options.db
     .prepare(
-      "UPDATE email_codes SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL",
+      `UPDATE email_codes SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND id = (${LATEST_ID})`,
     )
-    .bind(now, row.id)
+    .bind(now, row.id, destinationHash)
     .run();
-  if (consumed.meta.changes !== 1) return { ok: false, reason: "consumed" };
+  if (consumed.meta.changes !== 1) {
+    // ほかの入力で使用済みになったか、照合のあいだに新しいコードが発行された
+    const current = await codeById(options.db, row.id);
+    return {
+      ok: false,
+      reason: current?.consumed_at != null ? "consumed" : "superseded",
+    };
+  }
   return { ok: true, id: row.id };
 };

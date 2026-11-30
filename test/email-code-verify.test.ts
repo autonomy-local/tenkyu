@@ -137,6 +137,44 @@ describe("verifyEmailCode", () => {
     expect((await row(id))?.attempt_count).toBe(MAX_ATTEMPTS);
   });
 
+  it("正しいコードを同時に入力しても、通るのは1回だけ", async () => {
+    const { id } = await issue();
+    const results = await Promise.all([
+      verifyEmailCode(EMAIL, CODE, options()),
+      verifyEmailCode(EMAIL, CODE, options()),
+    ]);
+    expect(results).toContainEqual({ ok: true, id });
+    expect(results).toContainEqual({ ok: false, reason: "consumed" });
+  });
+
+  it("照合のあいだに新しいコードが発行されたら、前のコードでは通らない", async () => {
+    const { id } = await issue("111111");
+    // 使用済みにする直前に、同じ宛先へ新しいコードを差し込む
+    const db = new Proxy(env.DB, {
+      get(target, key) {
+        if (key !== "prepare") return Reflect.get(target, key);
+        return (sql: string) => {
+          const statement = target.prepare(sql);
+          if (!sql.startsWith("UPDATE email_codes SET consumed_at"))
+            return statement;
+          return {
+            bind: (...values: unknown[]) => ({
+              run: async () => {
+                now += 61;
+                await issue("222222");
+                return statement.bind(...values).run();
+              },
+            }),
+          };
+        };
+      },
+    });
+    expect(
+      await verifyEmailCode(EMAIL, "111111", { ...options(), db }),
+    ).toEqual({ ok: false, reason: "superseded" });
+    expect((await row(id))?.consumed_at).toBeNull();
+  });
+
   it("新しいコードを発行したら、前のコードでは通らない", async () => {
     await issue("111111");
     now += 61;
