@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "vite build admin-ui",
+    "build:ui": "vite build --config vite.ui.config.ts && biome format --write src/ui/generated",
     "dev": "vite admin-ui",
     "lint": "biome lint",
     "postinstall": "node scripts/patch-workerd.mjs",
