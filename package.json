@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit && tsc --project admin-ui/tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@simplewebauthn/server": "^14.1.0",
     "@solidjs/web": "^2.0.3",
     "hono": "^4.7.2",
     "jose": "^6.2.18",
