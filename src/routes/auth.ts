@@ -215,21 +215,27 @@ auth.post("/code", csrfProtection(), async (c) => {
     }
   }
 
-  const session = await new SessionStore(c.env.DB, { now: () => now }).create({
-    sub: result.principalId,
-    service,
-    amr: "email_code",
-    authTime: now,
-    ttlSeconds: SESSION_TTL_SECONDS,
-  });
-  await recordEvent(c.env.DB, {
-    type: "login",
-    principalId: result.principalId,
-    service,
-    method: "email_code",
-    result: "success",
-    occurredAt: now,
-  });
+  // コードはもう使用済みなので、ここで失敗したら途中の情報を消し、入れ直しに向ける
+  let session: Awaited<ReturnType<SessionStore["create"]>>;
+  try {
+    session = await new SessionStore(c.env.DB, { now: () => now }).create({
+      sub: result.principalId,
+      service,
+      amr: "email_code",
+      authTime: now,
+      ttlSeconds: SESSION_TTL_SECONDS,
+    });
+    await recordEvent(c.env.DB, {
+      type: "login",
+      principalId: result.principalId,
+      service,
+      method: "email_code",
+      result: "success",
+      occurredAt: now,
+    });
+  } catch {
+    return retry(CODE_RETRY_MESSAGES.unavailable, 503, { clearPending: true });
+  }
 
   clearPendingLoginCookie(c);
   c.header(

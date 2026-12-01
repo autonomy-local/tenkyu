@@ -49,7 +49,7 @@ class Browser {
   async request(
     path: string,
     init: { method?: string; form?: Record<string, string> } = {},
-    options: { withService?: boolean } = {},
+    options: { withService?: boolean; db?: D1Database } = {},
   ): Promise<Response> {
     const headers: Record<string, string> = {};
     if (this.cookies.size > 0) {
@@ -68,7 +68,7 @@ class Browser {
         headers,
         body: init.form ? new URLSearchParams(init.form).toString() : undefined,
       },
-      { ...env, EMAIL_HASH_KEY: HASH_KEY },
+      { ...env, DB: options.db ?? env.DB, EMAIL_HASH_KEY: HASH_KEY },
     );
     for (const setCookie of response.headers.getSetCookie()) {
       const [pair, ...attributes] = setCookie.split(";");
@@ -94,7 +94,7 @@ class Browser {
     path: string,
     action: string,
     input: Record<string, string>,
-    options: { withService?: boolean } = {},
+    options: { withService?: boolean; db?: D1Database } = {},
   ): Promise<Response> {
     const hidden = await this.open(path);
     return this.request(
@@ -420,6 +420,67 @@ describe("POST /auth/code：断るとき", () => {
     // コードは使用済みなので、途中の情報も消して入れ直しに向ける
     expect(browser.cookies.has(PENDING_LOGIN_COOKIE_NAME)).toBe(false);
   });
+});
+
+describe("POST /auth/code：セッションを作れないとき", () => {
+  /** 条件に当たる文の bind で失敗する D1（ほかはそのまま通す） */
+  const failingDb = (
+    fails: (sql: string, args: unknown[]) => boolean,
+  ): D1Database =>
+    new Proxy(env.DB, {
+      get(target, key) {
+        if (key === "prepare") {
+          return (sql: string) => {
+            const statement = target.prepare(sql);
+            return new Proxy(statement, {
+              get(inner, innerKey) {
+                if (innerKey === "bind") {
+                  return (...args: unknown[]) => {
+                    if (fails(sql, args))
+                      throw new Error("D1 の失敗（テスト）");
+                    return inner.bind(...args);
+                  };
+                }
+                const value = Reflect.get(inner, innerKey);
+                return typeof value === "function" ? value.bind(inner) : value;
+              },
+            });
+          };
+        }
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+
+  it.each([
+    [
+      "セッションの保存",
+      (sql: string) => sql.startsWith("INSERT INTO sessions"),
+    ],
+    [
+      "ログインの記録",
+      (sql: string, args: unknown[]) =>
+        sql.startsWith("INSERT INTO auth_events") && args[1] === "login",
+    ],
+  ])(
+    "%sに失敗すると 503 で、途中の情報を消して入れ直しを案内する",
+    async (_, fails) => {
+      const browser = new Browser();
+      await startLogin(browser);
+      const hidden = await browser.open("/auth/code");
+      const response = await browser.request(
+        "/auth/code",
+        { method: "POST", form: { ...hidden, code: codeFromMail() } },
+        { db: failingDb(fails) },
+      );
+      expect(response.status).toBe(503);
+      expect(await response.text()).toContain(
+        "新しいコードを受け取ってください",
+      );
+      expect(browser.cookies.has(PENDING_LOGIN_COOKIE_NAME)).toBe(false);
+      expect(browser.cookies.has(SESSION_COOKIE_NAME)).toBe(false);
+    },
+  );
 });
 
 describe("途中の情報のクッキー", () => {
