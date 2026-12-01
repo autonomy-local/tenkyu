@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { D1PrincipalLedger } from "../src/principals/d1";
 import { selectPrincipalLedger } from "../src/principals/index";
+import { MizuchoPrincipalLedger } from "../src/principals/mizucho";
 import wranglerToml from "../wrangler.toml?raw";
 
 describe("selectPrincipalLedger", () => {
@@ -14,6 +15,24 @@ describe("selectPrincipalLedger", () => {
     // 選んだ中身で D1 の表を使える
     const created = await ledger.createPrincipal();
     expect(created.ok).toBe(true);
+  });
+
+  it("設定が mizucho のとき Mizucho の中身を選ぶ", () => {
+    const ledger = selectPrincipalLedger({
+      PRINCIPALS_BACKEND: "mizucho",
+      DB: env.DB,
+      LEDGER: env.LEDGER,
+    });
+    expect(ledger).toBeInstanceOf(MizuchoPrincipalLedger);
+  });
+
+  it("設定が mizucho で LEDGER がないとき例外で止める", () => {
+    expect(() =>
+      selectPrincipalLedger({
+        PRINCIPALS_BACKEND: "mizucho",
+        DB: env.DB,
+      }),
+    ).toThrow(/LEDGER/);
   });
 
   it.each([
