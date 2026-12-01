@@ -1,5 +1,7 @@
 import { Hono } from "hono";
+import { recordEvent } from "../events/record";
 import { SessionStore } from "../sessions/store";
+import type { AccessVariables } from "./access";
 
 type Bindings = { DB: D1Database };
 
@@ -31,18 +33,36 @@ export type AdminSessionsOptions = {
  * Access の JWT（accessAuth）と管理用のホスト名（adminHostOnly）は、これを載せる側で前に付ける。
  */
 export const adminSessionsRoutes = (options: AdminSessionsOptions = {}) => {
-  const routes = new Hono<{ Bindings: Bindings }>();
+  const now = options.now ?? (() => Math.floor(Date.now() / 1000));
+  const routes = new Hono<{
+    Bindings: Bindings;
+    Variables: Partial<AccessVariables>;
+  }>();
   routes.get("/principals/:id/sessions", async (c) => {
     const { results } = await c.env.DB.prepare(
       "SELECT id, service, amr, auth_time, created_at, last_active_at, expires_at, revoked_at FROM sessions WHERE sub = ? ORDER BY created_at DESC, id",
     )
       .bind(c.req.param("id"))
       .all<PrincipalSession>();
+    await recordEvent(c.env.DB, {
+      type: "admin_action",
+      principalId: c.get("accessIdentity")?.sub,
+      service: "admin",
+      result: "success",
+      occurredAt: now(),
+    });
     return c.json({ sessions: results });
   });
   routes.post("/sessions/:id/revoke", async (c) => {
-    const store = new SessionStore(c.env.DB, { now: options.now });
+    const store = new SessionStore(c.env.DB, { now });
     const revoked = await store.revoke(c.req.param("id"));
+    await recordEvent(c.env.DB, {
+      type: "admin_action",
+      principalId: c.get("accessIdentity")?.sub,
+      service: "admin",
+      result: revoked ? "success" : "failure",
+      occurredAt: now(),
+    });
     return c.json({ revoked });
   });
   return routes;
