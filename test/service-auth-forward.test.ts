@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   CONTRACT_VERSION,
   SERVICE_HEADER,
@@ -29,8 +29,24 @@ const fetchMe = (token: string) =>
     headers: { Cookie: `${SESSION_COOKIE_NAME}=${token}` },
   });
 
+/** 仮のサービスの制御（Tenkyu 停止の模擬・キャッシュ設定）を切り替える */
+const setServiceControl = async (body: Record<string, unknown>) => {
+  const response = await env.SERVICE.fetch(
+    "https://service.example/__control",
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+    },
+  );
+  expect(response.status).toBe(200);
+};
+
 beforeEach(async () => {
   await env.DB.prepare("DELETE FROM sessions").run();
+});
+
+afterEach(async () => {
+  await setServiceControl({ mode: "reset" });
 });
 
 describe("仮のサービスの値", () => {
@@ -174,5 +190,41 @@ describe("仮のサービスの、検証の結果を覚えておく処理", () =
     const response = await env.SERVICE.fetch("https://service.example/me");
     expect(response.status).toBe(401);
     expect(response.headers.get("X-Fixture-Cache")).toBe("none");
+  });
+
+  it("Tenkyu が応えないとき、覚えておいた時間の内は操作が通り、過ぎたら断られる", async () => {
+    await setServiceControl({ cacheTtlMs: 300 });
+    const { token } = await createSession();
+
+    // 1回目：Tenkyu で検証し、結果を覚えておく
+    const first = await fetchMe(token);
+    expect(first.status).toBe(200);
+    expect(first.headers.get("X-Fixture-Cache")).toBe("miss");
+
+    // Tenkyu を止めたことにする
+    await setServiceControl({ mode: "down" });
+
+    // 覚えておいた時間の内は、Tenkyu を呼ばずに操作が通る
+    const withinTtl = await fetchMe(token);
+    expect(withinTtl.status).toBe(200);
+    expect(withinTtl.headers.get("X-Fixture-Cache")).toBe("hit");
+
+    // 覚えておいた時間を過ぎるまで待つ
+    await new Promise((resolve) => setTimeout(resolve, 350));
+
+    // 過ぎたら Tenkyu に聞きに行き、応えないので断られる
+    const afterTtl = await fetchMe(token);
+    expect(afterTtl.status).toBe(401);
+    expect(afterTtl.headers.get("X-Fixture-Cache")).toBe("miss");
+    expect(await afterTtl.json()).toEqual({
+      valid: false,
+      reason: "unknown",
+    });
+
+    // 失敗の結果は覚えないため、Tenkyu が戻れば再び通る
+    await setServiceControl({ mode: "normal" });
+    const recovered = await fetchMe(token);
+    expect(recovered.status).toBe(200);
+    expect(recovered.headers.get("X-Fixture-Cache")).toBe("miss");
   });
 });
