@@ -1,0 +1,11 @@
+# スタックの設定の例。写して Pulumi.<スタック名>.yaml にし、値を自分のものに置き換える（docs/deploy.md の「Pulumi の準備」）。
+#   cp Pulumi.example.yaml Pulumi.dev.yaml
+# Pulumi.<スタック名>.yaml は .gitignore 済み。アカウントの ID をリポジトリに入れない。
+# API トークンはここに書かず、環境変数 CLOUDFLARE_API_TOKEN で渡す。
+config:
+  # Cloudflare のアカウントの ID（ダッシュボードの「Account ID」。32桁の16進数）。下は例の値
+  tenkyu-cloudflare:accountId: "00000000000000000000000000000000"
+  # D1 のデータベースの名前（wrangler.toml の database_name と合わせる）
+  tenkyu-cloudflare:databaseName: tenkyu-db
+  # D1 を置く地域の希望（ADR 0017：アジア太平洋）。apac、wnam、enam、weur、eeur、oc から選ぶ
+  tenkyu-cloudflare:primaryLocationHint: apac

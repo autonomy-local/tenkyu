@@ -1,0 +1,4 @@
+# スタックごとの設定（アカウントの ID が入る）はリポジトリに入れない。例だけを置く
+Pulumi.*.yaml
+!Pulumi.example.yaml
+node_modules/

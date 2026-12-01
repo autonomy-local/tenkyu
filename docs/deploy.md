@@ -36,6 +36,31 @@ fork した人が同じ構成を自分の Cloudflare アカウントに立てら
 
 ### Pulumi の準備
 
+配備先の構成は `infra/cloudflare/`（Pulumi、TypeScript）にあります。今は D1 のデータベースを1つ作るだけです。Worker の設定、Service Bindings、秘密の値は今後の Issue（今-6c）で足します。
+
+1. 開発シェルに入る：`nix develop .#cloud`（Pulumi の CLI が入り、状態の置き場所 `PULUMI_BACKEND_URL` がリポジトリの `.pulumi-state/` になる。[environment.md](environment.md)）
+2. 状態の暗号化の合言葉を決めて入れる：`export PULUMI_CONFIG_PASSPHRASE=...`（`.envrc.local` に置く。リポジトリに入れない）
+3. Cloudflare の API トークンを作って入れる：`export CLOUDFLARE_API_TOKEN=...`。権限は対象のアカウントの「D1：編集」だけに絞る（Worker などの権限は今-6c で足す）
+4. スタックを作る：
+   ```sh
+   cd infra/cloudflare
+   cp Pulumi.example.yaml Pulumi.dev.yaml   # Pulumi.<スタック名>.yaml は .gitignore 済み
+   pulumi stack init dev                    # 写した後に作る（暗号化の salt が同じファイルに足される）
+   pulumi config set accountId <アカウントの ID> --stack dev
+   ```
+   設定の項目：
+
+   | 設定 | 中身 | 既定 |
+   | --- | --- | --- |
+   | `accountId` | Cloudflare のアカウントの ID（必須） | なし |
+   | `databaseName` | D1 の名前。`wrangler.toml` の `database_name` と合わせる | `tenkyu-db` |
+   | `primaryLocationHint` | D1 を置く地域の希望（ADR 0017：アジア太平洋） | `apac` |
+
+5. 差分を見る：リポジトリの根で `just infra-preview cloudflare dev`。`cloudflare:index:D1Database tenkyu-db create` が出ることを確かめる
+6. 作る：`just infra-up cloudflare dev`。出力の `d1DatabaseId` を `wrangler.toml` の `database_id` に入れ、マイグレーションは wrangler で当てる（`wrangler d1 migrations apply tenkyu-db --remote`）
+
+D1 には `protect` を付けています。消すときは `index.ts` の `protect` を外してから `pulumi destroy` します。型の検査は `just infra-typecheck` です。
+
 ### 秘密の値
 
 #### 署名の鍵の版
