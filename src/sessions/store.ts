@@ -2,14 +2,22 @@ import {
   type AuthMethod,
   CONTRACT_VERSION,
   type LogoutResponse,
+  type VerifyFailureReason,
   type VerifySessionResponse,
 } from "../contract";
 import { recordEvent } from "../events/record";
+import type { PrincipalLedger, SessionPolicy } from "../principals/types";
 import { generateSessionId, hashSessionId } from "./token";
 
 /** 今の時刻（UNIX エポック秒）を返す関数。テストで差し替える */
 type Clock = () => number;
 const systemClock: Clock = () => Math.floor(Date.now() / 1000);
+
+export type SessionStoreOptions = {
+  now?: Clock;
+  /** 主体の台帳の差し込み口。渡されたときだけ作成時に同時セッションの上限を守る */
+  ledger?: PrincipalLedger;
+};
 
 export type CreateSessionInput = {
   sub: string;
@@ -38,9 +46,7 @@ type SessionRow = {
   revoked_at: number | null;
 };
 
-const fail = (
-  reason: "expired" | "revoked" | "unknown",
-): VerifySessionResponse => ({
+const fail = (reason: VerifyFailureReason): VerifySessionResponse => ({
   valid: false,
   reason,
   version: CONTRACT_VERSION,
@@ -49,24 +55,30 @@ const fail = (
 /**
  * セッションの作成・検証・ログアウト・失効（docs/contract.md の 1.1、1.2、2.）。
  * トークンは平文で持たず、`sessions.id` にはハッシュ（hashSessionId）を入れる。
- * 作成は `login`、ログアウトは `logout`、失効は `session_revoke` として auth_events に残す（docs/events.md）。
+ * 作成は `login`、ログアウトは `logout`、失効は `session_revoke`、
+ * 同時セッションの上限で切ったときは `session_limit_exceeded` として auth_events に残す（docs/events.md）。
  * 記録するのは行を変えたときだけ。失効させるものがなかった操作は残さない。
- * 上限（limit_exceeded）と無操作（idle_timeout）の判定は、ここではしない（今-12a、今-12b）。
+ * 無操作（idle_timeout）の判定は、ここではしない（今-12b）。
  */
 export class SessionStore {
   private readonly now: Clock;
+  private readonly ledger?: PrincipalLedger;
 
   constructor(
     private readonly db: D1Database,
-    options: { now?: Clock } = {},
+    options: SessionStoreOptions = {},
   ) {
     this.now = options.now ?? systemClock;
+    this.ledger = options.ledger;
   }
 
   async create(input: CreateSessionInput): Promise<CreatedSession> {
+    const now = this.now();
+    if (this.ledger) {
+      await this.enforceConcurrencyLimit(input, now);
+    }
     const token = generateSessionId();
     const id = await hashSessionId(token);
-    const now = this.now();
     const expiresAt = now + input.ttlSeconds;
     await this.db
       .prepare(
@@ -109,7 +121,15 @@ export class SessionStore {
       return fail("unknown");
     }
     if (!row || row.service !== service) return fail("unknown");
-    if (row.revoked_at !== null) return fail("revoked");
+    if (row.revoked_at !== null) {
+      const limitExceeded = await this.db
+        .prepare(
+          "SELECT 1 FROM auth_events WHERE event_type = 'session_limit_exceeded' AND sub = ? AND service = ? AND created_at = ? LIMIT 1",
+        )
+        .bind(row.sub, row.service, row.revoked_at)
+        .first();
+      return fail(limitExceeded ? "limit_exceeded" : "revoked");
+    }
     if (row.expires_at <= this.now()) return fail("expired");
     return {
       valid: true,
@@ -163,5 +183,80 @@ export class SessionStore {
       occurredAt: now,
     });
     return true;
+  }
+
+  private async enforceConcurrencyLimit(
+    input: CreateSessionInput,
+    now: number,
+  ): Promise<void> {
+    if (!this.ledger) return;
+    let policy: SessionPolicy;
+    try {
+      const result = await this.ledger.getSessionPolicy(
+        input.sub,
+        input.service,
+      );
+      if (!result.ok) {
+        throw new Error(
+          `台帳からセッションの上限を取れませんでした: ${result.error.error_code}`,
+        );
+      }
+      policy = result.value;
+    } catch (error) {
+      await recordEvent(this.db, {
+        type: "login",
+        principalId: input.sub,
+        service: input.service,
+        method: input.amr,
+        result: "failure",
+        occurredAt: now,
+      });
+      throw error;
+    }
+
+    const limit = policy.max_concurrent_sessions;
+    if (limit <= 0) {
+      await recordEvent(this.db, {
+        type: "login",
+        principalId: input.sub,
+        service: input.service,
+        method: input.amr,
+        result: "failure",
+        occurredAt: now,
+      });
+      throw new Error(
+        `同時セッションの上限が ${limit} のため、セッションを作れません`,
+      );
+    }
+
+    // これから 1 つ作るため、残してよい有効なセッションは limit - 1 個まで
+    const { results: active } = await this.db
+      .prepare(
+        "SELECT id FROM sessions WHERE sub = ? AND service = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC, id ASC",
+      )
+      .bind(input.sub, input.service, now)
+      .all<{ id: string }>();
+
+    const excess = active.length - (limit - 1);
+    if (excess <= 0) return;
+
+    for (const old of active.slice(0, excess)) {
+      const revoked = await this.db
+        .prepare(
+          "UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL RETURNING amr",
+        )
+        .bind(now, old.id)
+        .first<{ amr: AuthMethod }>();
+      if (revoked) {
+        await recordEvent(this.db, {
+          type: "session_limit_exceeded",
+          principalId: input.sub,
+          service: input.service,
+          method: revoked.amr,
+          result: "success",
+          occurredAt: now,
+        });
+      }
+    }
   }
 }

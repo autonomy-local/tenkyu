@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { CONTRACT_VERSION } from "../src/contract";
 import { SessionStore } from "../src/sessions/store";
 import { hashSessionId } from "../src/sessions/token";
+import { FakePrincipalLedger } from "./fakes/principals";
 
 let now = 1_700_000_000;
 const store = () => new SessionStore(env.DB, { now: () => now });
@@ -101,6 +102,118 @@ describe("SessionStore", () => {
   });
 });
 
+describe("SessionStore の同時セッション上限（今-12a）", () => {
+  const createPrincipal = async (ledger: FakePrincipalLedger) => {
+    const res = await ledger.createPrincipal();
+    if (!res.ok) throw new Error("テスト用の主体を作れませんでした");
+    return res.value.principal_id;
+  };
+
+  beforeEach(async () => {
+    await env.DB.prepare("DELETE FROM auth_events").run();
+  });
+
+  it("上限1でログインを2回すると、1回目のセッションの検証が limit_exceeded で失敗する", async () => {
+    const ledger = new FakePrincipalLedger(() => now);
+    const sub = await createPrincipal(ledger);
+    const limitedStore = new SessionStore(env.DB, { now: () => now, ledger });
+
+    const first = await limitedStore.create({ ...input, sub });
+    now += 10;
+    const second = await limitedStore.create({ ...input, sub });
+
+    expect(await limitedStore.verify(first.token, "engawa")).toEqual({
+      valid: false,
+      reason: "limit_exceeded",
+      version: CONTRACT_VERSION,
+    });
+    expect(await limitedStore.verify(second.token, "engawa")).toMatchObject({
+      valid: true,
+      sub,
+      service: "engawa",
+    });
+  });
+
+  it("FakePrincipalLedger の policies から上限を受け取り、超えた分だけ古いセッションから失効させる", async () => {
+    const ledger = new FakePrincipalLedger(() => now);
+    const sub = await createPrincipal(ledger);
+    ledger.policies.set(`${sub}:engawa`, {
+      max_concurrent_sessions: 2,
+      idle_timeout_seconds: 1800,
+    });
+    const limitedStore = new SessionStore(env.DB, { now: () => now, ledger });
+
+    const s1 = await limitedStore.create({ ...input, sub });
+    now += 10;
+    const s2 = await limitedStore.create({ ...input, sub });
+    now += 10;
+    const s3 = await limitedStore.create({ ...input, sub });
+
+    expect(await limitedStore.verify(s1.token, "engawa")).toEqual({
+      valid: false,
+      reason: "limit_exceeded",
+      version: CONTRACT_VERSION,
+    });
+    expect((await limitedStore.verify(s2.token, "engawa")).valid).toBe(true);
+    expect((await limitedStore.verify(s3.token, "engawa")).valid).toBe(true);
+  });
+
+  it("別のサービスや期限切れのセッションは上限に数えない", async () => {
+    const ledger = new FakePrincipalLedger(() => now);
+    const sub = await createPrincipal(ledger);
+    const limitedStore = new SessionStore(env.DB, { now: () => now, ledger });
+
+    const expiredEngawa = await limitedStore.create({
+      ...input,
+      sub,
+      ttlSeconds: 30,
+    });
+    const bunko = await limitedStore.create({
+      ...input,
+      sub,
+      service: "bunko",
+    });
+
+    now += 30;
+    const newEngawa = await limitedStore.create({ ...input, sub });
+
+    expect(await limitedStore.verify(expiredEngawa.token, "engawa")).toEqual({
+      valid: false,
+      reason: "expired",
+      version: CONTRACT_VERSION,
+    });
+    expect((await limitedStore.verify(bunko.token, "bunko")).valid).toBe(true);
+    expect((await limitedStore.verify(newEngawa.token, "engawa")).valid).toBe(
+      true,
+    );
+  });
+
+  it("上限が 0 または台帳がエラーを返したときは作成を失敗させ、login の失敗を残す", async () => {
+    const ledger = new FakePrincipalLedger(() => now);
+    const sub = await createPrincipal(ledger);
+    ledger.policies.set(`${sub}:engawa`, {
+      max_concurrent_sessions: 0,
+      idle_timeout_seconds: 1800,
+    });
+    const limitedStore = new SessionStore(env.DB, { now: () => now, ledger });
+
+    await expect(limitedStore.create({ ...input, sub })).rejects.toThrow();
+    await expect(
+      limitedStore.create({ ...input, sub: "missing-principal" }),
+    ).rejects.toThrow();
+
+    const rows = (
+      await env.DB.prepare(
+        "SELECT event_type, sub, result FROM auth_events ORDER BY rowid",
+      ).all<{ event_type: string; sub: string; result: string }>()
+    ).results;
+    expect(rows).toEqual([
+      { event_type: "login", sub, result: "failure" },
+      { event_type: "login", sub: "missing-principal", result: "failure" },
+    ]);
+  });
+});
+
 describe("SessionStore の記録（auth_events）", () => {
   type EventRow = {
     event_type: string;
@@ -192,5 +305,45 @@ describe("SessionStore の記録（auth_events）", () => {
         expect(String(value)).not.toContain(created.token);
       }
     }
+  });
+
+  it("同時セッションの上限で切ったときは session_limit_exceeded として残る", async () => {
+    const ledger = new FakePrincipalLedger(() => now);
+    const createdPrincipal = await ledger.createPrincipal();
+    if (!createdPrincipal.ok)
+      throw new Error("テスト用の主体を作れませんでした");
+    const sub = createdPrincipal.value.principal_id;
+    const limitedStore = new SessionStore(env.DB, { now: () => now, ledger });
+
+    await limitedStore.create({ ...input, sub });
+    now += 60;
+    await limitedStore.create({ ...input, sub });
+
+    expect(await events()).toEqual([
+      {
+        event_type: "login",
+        sub,
+        service: "engawa",
+        amr: "email_code",
+        result: "success",
+        created_at: 1_700_000_000,
+      },
+      {
+        event_type: "login",
+        sub,
+        service: "engawa",
+        amr: "email_code",
+        result: "success",
+        created_at: 1_700_000_060,
+      },
+      {
+        event_type: "session_limit_exceeded",
+        sub,
+        service: "engawa",
+        amr: "email_code",
+        result: "success",
+        created_at: 1_700_000_060,
+      },
+    ]);
   });
 });
