@@ -1,6 +1,5 @@
 import { Hono } from "hono";
 import { SERVICE_HEADER } from "../contract";
-import { recordEvent } from "../events/record";
 import { type MailEnv, selectMailSender } from "../mail";
 import type { MailSender } from "../mail/types";
 import { type PrincipalsEnv, selectPrincipalLedger } from "../principals";
@@ -224,14 +223,6 @@ auth.post("/code", csrfProtection(), async (c) => {
       amr: "email_code",
       authTime: now,
       ttlSeconds: SESSION_TTL_SECONDS,
-    });
-    await recordEvent(c.env.DB, {
-      type: "login",
-      principalId: result.principalId,
-      service,
-      method: "email_code",
-      result: "success",
-      occurredAt: now,
     });
   } catch {
     return retry(CODE_RETRY_MESSAGES.unavailable, 503, { clearPending: true });
