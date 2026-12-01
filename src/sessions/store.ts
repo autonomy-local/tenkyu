@@ -4,6 +4,7 @@ import {
   type LogoutResponse,
   type VerifySessionResponse,
 } from "../contract";
+import { recordEvent } from "../events/record";
 import { generateSessionId, hashSessionId } from "./token";
 
 /** 今の時刻（UNIX エポック秒）を返す関数。テストで差し替える */
@@ -48,6 +49,8 @@ const fail = (
 /**
  * セッションの作成・検証・ログアウト・失効（docs/contract.md の 1.1、1.2、2.）。
  * トークンは平文で持たず、`sessions.id` にはハッシュ（hashSessionId）を入れる。
+ * 作成は `login`、ログアウトは `logout`、失効は `session_revoke` として auth_events に残す（docs/events.md）。
+ * 記録するのは行を変えたときだけ。失効させるものがなかった操作は残さない。
  * 上限（limit_exceeded）と無操作（idle_timeout）の判定は、ここではしない（今-12a、今-12b）。
  */
 export class SessionStore {
@@ -80,6 +83,14 @@ export class SessionStore {
         expiresAt,
       )
       .run();
+    await recordEvent(this.db, {
+      type: "login",
+      principalId: input.sub,
+      service: input.service,
+      method: input.amr,
+      result: "success",
+      occurredAt: now,
+    });
     return { token, id, expiresAt };
   }
 
@@ -115,23 +126,42 @@ export class SessionStore {
   async logout(token: string, service: string): Promise<LogoutResponse> {
     if (token === "") return { revoked: false, version: CONTRACT_VERSION };
     const now = this.now();
-    const result = await this.db
+    const row = await this.db
       .prepare(
-        "UPDATE sessions SET revoked_at = ? WHERE id = ? AND service = ? AND revoked_at IS NULL AND expires_at > ?",
+        "UPDATE sessions SET revoked_at = ? WHERE id = ? AND service = ? AND revoked_at IS NULL AND expires_at > ? RETURNING sub, amr",
       )
       .bind(now, await hashSessionId(token), service, now)
-      .run();
-    return { revoked: result.meta.changes > 0, version: CONTRACT_VERSION };
+      .first<{ sub: string; amr: AuthMethod }>();
+    if (!row) return { revoked: false, version: CONTRACT_VERSION };
+    await recordEvent(this.db, {
+      type: "logout",
+      principalId: row.sub,
+      service,
+      method: row.amr,
+      result: "success",
+      occurredAt: now,
+    });
+    return { revoked: true, version: CONTRACT_VERSION };
   }
 
   /** 行の ID（トークンのハッシュ）でセッションを失効させる。運営者の操作などから使う */
   async revoke(id: string): Promise<boolean> {
-    const result = await this.db
+    const now = this.now();
+    const row = await this.db
       .prepare(
-        "UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
+        "UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL RETURNING sub, service, amr",
       )
-      .bind(this.now(), id)
-      .run();
-    return result.meta.changes > 0;
+      .bind(now, id)
+      .first<{ sub: string; service: string; amr: AuthMethod }>();
+    if (!row) return false;
+    await recordEvent(this.db, {
+      type: "session_revoke",
+      principalId: row.sub,
+      service: row.service,
+      method: row.amr,
+      result: "success",
+      occurredAt: now,
+    });
+    return true;
   }
 }
