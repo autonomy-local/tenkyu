@@ -21,7 +21,7 @@ beforeAll(async () => {
   const other = await generateKeyPair("RS256", { extractable: true });
   const jwk = { ...(await exportJWK(keys.publicKey)), kid: "access-1" };
   const sign = (key: CryptoKey) =>
-    new SignJWT({})
+    new SignJWT({ email: "operator@example.org" })
       .setProtectedHeader({ alg: "RS256", kid: "access-1" })
       .setIssuer(TEAM)
       .setAudience(AUD)
@@ -69,6 +69,7 @@ let other: CreatedSession;
 
 beforeEach(async () => {
   await env.DB.prepare("DELETE FROM sessions").run();
+  await env.DB.prepare("DELETE FROM auth_events").run();
   let clock = NOW;
   store = new SessionStore(env.DB, { now: () => clock });
   const input = { amr: "email_code" as const, authTime: NOW, ttlSeconds: 3600 };
@@ -118,6 +119,23 @@ describe("GET /admin/api/principals/:id/sessions", () => {
     expect(res.status).toBe(401);
     expect((await list("p-1", foreignToken)).status).toBe(403);
   });
+
+  it("一覧の照会のあと、運営者の sub を含む記録が auth_events に入る", async () => {
+    expect((await list("p-1")).status).toBe(200);
+    const { results } = await env.DB.prepare(
+      "SELECT event_type, sub, service, amr, result, created_at FROM auth_events WHERE event_type = 'admin_action'",
+    ).all<Record<string, unknown>>();
+    expect(results).toEqual([
+      {
+        event_type: "admin_action",
+        sub: "operator-1",
+        service: "admin",
+        amr: null,
+        result: "success",
+        created_at: NOW + 10,
+      },
+    ]);
+  });
 });
 
 describe("POST /admin/api/sessions/:id/revoke", () => {
@@ -161,5 +179,46 @@ describe("POST /admin/api/sessions/:id/revoke", () => {
     expect(res.status).toBe(401);
     expect((await revoke(a.id, foreignToken)).status).toBe(403);
     expect((await store.verify(a.token, "engawa")).valid).toBe(true);
+  });
+
+  it("失効の操作のあと、運営者の sub を含む記録が auth_events に入り、メールアドレスは入らない", async () => {
+    const res = await revoke(a.id);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ revoked: true });
+
+    const { results } = await env.DB.prepare(
+      "SELECT event_type, sub, service, amr, result, created_at FROM auth_events WHERE event_type = 'admin_action'",
+    ).all<Record<string, unknown>>();
+    expect(results).toEqual([
+      {
+        event_type: "admin_action",
+        sub: "operator-1",
+        service: "admin",
+        amr: null,
+        result: "success",
+        created_at: NOW + 10,
+      },
+    ]);
+    expect(JSON.stringify(results)).not.toContain("operator@example.org");
+  });
+
+  it("失効できなかったときも、運営者の sub を含む失敗の記録が auth_events に入る", async () => {
+    const res = await revoke("no-such");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ revoked: false });
+
+    const { results } = await env.DB.prepare(
+      "SELECT event_type, sub, service, amr, result, created_at FROM auth_events WHERE event_type = 'admin_action'",
+    ).all<Record<string, unknown>>();
+    expect(results).toEqual([
+      {
+        event_type: "admin_action",
+        sub: "operator-1",
+        service: "admin",
+        amr: null,
+        result: "failure",
+        created_at: NOW + 10,
+      },
+    ]);
   });
 });
