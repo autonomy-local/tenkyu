@@ -126,60 +126,65 @@ export class MizuchoPrincipalLedger implements PrincipalLedger {
   ): Promise<LedgerResult<T>> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-    let response: Response;
+    const isAbort = (err: unknown): boolean =>
+      controller.signal.aborted ||
+      (err instanceof Error && err.name === "AbortError");
     try {
-      response = await this.ledger.fetch(`${this.baseUrl}${path}`, {
-        ...init,
-        signal: controller.signal,
-      });
-    } catch (err) {
-      const reason =
-        err instanceof Error && err.name === "AbortError"
-          ? "timeout"
-          : "network";
-      log("error", { event: "ledger_call", result: "failure", reason });
-      return internalError();
-    } finally {
-      clearTimeout(timer);
-    }
-
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      log("error", {
-        event: "ledger_call",
-        result: "failure",
-        reason: `invalid_json_${response.status}`,
-      });
-      return internalError();
-    }
-
-    if (!response.ok) {
-      const parsed = parseErrorBody(body);
-      if (
-        response.status >= 500 ||
-        parsed.error.error_code === "internal_error"
-      ) {
+      let response: Response;
+      try {
+        response = await this.ledger.fetch(`${this.baseUrl}${path}`, {
+          ...init,
+          signal: controller.signal,
+        });
+      } catch (err) {
         log("error", {
           event: "ledger_call",
           result: "failure",
-          reason: `http_${response.status}`,
+          reason: isAbort(err) ? "timeout" : "network",
         });
+        return internalError();
       }
-      return parsed;
-    }
 
-    const value = parseSuccess(body);
-    if (value === null) {
-      log("error", {
-        event: "ledger_call",
-        result: "failure",
-        reason: "invalid_response",
-      });
-      return internalError();
+      let body: unknown;
+      try {
+        body = await response.json();
+      } catch (err) {
+        log("error", {
+          event: "ledger_call",
+          result: "failure",
+          reason: isAbort(err) ? "timeout" : `invalid_json_${response.status}`,
+        });
+        return internalError();
+      }
+
+      if (!response.ok) {
+        const parsed = parseErrorBody(body);
+        if (
+          response.status >= 500 ||
+          parsed.error.error_code === "internal_error"
+        ) {
+          log("error", {
+            event: "ledger_call",
+            result: "failure",
+            reason: `http_${response.status}`,
+          });
+        }
+        return parsed;
+      }
+
+      const value = parseSuccess(body);
+      if (value === null) {
+        log("error", {
+          event: "ledger_call",
+          result: "failure",
+          reason: "invalid_response",
+        });
+        return internalError();
+      }
+      return { ok: true, value };
+    } finally {
+      clearTimeout(timer);
     }
-    return { ok: true, value };
   }
 
   async createPrincipal(): Promise<LedgerResult<CreatedPrincipal>> {

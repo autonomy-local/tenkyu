@@ -100,11 +100,53 @@ describe("MizuchoPrincipalLedger（仮の台帳との結合）", () => {
     const ledger = new MizuchoPrincipalLedger(env.LEDGER, { timeoutMs: 50 });
     await setMode({ mode: "hang", delayMs: 1000 });
 
+    const startedAt = Date.now();
     const result = await ledger.createPrincipal();
+    const elapsedMs = Date.now() - startedAt;
+
     expect(result).toEqual({
       ok: false,
       error: { error_code: "internal_error" },
     });
+    expect(elapsedMs).toBeLessThan(500);
+  });
+
+  it("ヘッダー受信後に本文の読み取りが時間内に終わらないときも、タイムアウトして internal_error を返す", async () => {
+    const stalledBodyFetcher = {
+      fetch: (_input: RequestInfo | URL, init?: RequestInit) =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () =>
+            new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener(
+                "abort",
+                () => {
+                  reject(
+                    new DOMException(
+                      "The operation was aborted.",
+                      "AbortError",
+                    ),
+                  );
+                },
+                { once: true },
+              );
+            }),
+        } as unknown as Response),
+    } as unknown as Fetcher;
+
+    const ledger = new MizuchoPrincipalLedger(stalledBodyFetcher, {
+      timeoutMs: 50,
+    });
+    const startedAt = Date.now();
+    const result = await ledger.createPrincipal();
+    const elapsedMs = Date.now() - startedAt;
+
+    expect(result).toEqual({
+      ok: false,
+      error: { error_code: "internal_error" },
+    });
+    expect(elapsedMs).toBeLessThan(500);
   });
 
   it("通信が例外で落ちたとき・JSON が壊れているときも internal_error を返す", async () => {
