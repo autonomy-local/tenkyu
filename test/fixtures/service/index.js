@@ -16,6 +16,10 @@ const VERIFY_RESULT_CACHE_TTL_SECONDS = 60;
  * 有効（valid: true）の結果だけを覚える。失敗は覚えず、次の要求で Tenkyu に聞き直す
  */
 const verifyCache = new Map();
+/** Tenkyu を止めたことにする切り替え（テストの POST /__control で変える） */
+let tenkyuMode = "normal";
+/** テストでキャッシュの期限切れをすぐ確かめられるよう、既定は TTL（60秒）にして上書き可能にする */
+let cacheTtlMs = VERIFY_RESULT_CACHE_TTL_SECONDS * 1000;
 
 /** 要求の Cookie のヘッダーから、セッションのトークンを読む。なければ null */
 const readSessionCookie = (request) => {
@@ -41,20 +45,29 @@ const verifyWithCache = async (env, token) => {
   if (cached && now < cached.until) return { result: cached.result, hit: true };
   verifyCache.delete(token);
 
-  const response = await env.TENKYU.fetch(
-    "https://tenkyu.internal/sessions/verify",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token, service: SERVICE }),
-    },
-  );
+  let response;
+  try {
+    if (tenkyuMode === "down") {
+      response = new Response("Service Unavailable", { status: 503 });
+    } else {
+      response = await env.TENKYU.fetch(
+        "https://tenkyu.internal/sessions/verify",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token, service: SERVICE }),
+        },
+      );
+    }
+  } catch {
+    return { result: { valid: false, reason: "unknown" }, hit: false };
+  }
+  if (!response.ok) {
+    return { result: { valid: false, reason: "unknown" }, hit: false };
+  }
   const result = await response.json();
   if (result.valid === true) {
-    const until = Math.min(
-      now + VERIFY_RESULT_CACHE_TTL_SECONDS * 1000,
-      result.expires_at * 1000,
-    );
+    const until = Math.min(now + cacheTtlMs, result.expires_at * 1000);
     verifyCache.set(token, { result, until });
   }
   return { result, hit: false };
@@ -71,6 +84,22 @@ export default {
         sessionCookieName: SESSION_COOKIE_NAME,
         verifyResultCacheTtlSeconds: VERIFY_RESULT_CACHE_TTL_SECONDS,
       });
+    }
+    if (request.method === "POST" && url.pathname === "/__control") {
+      const body = await request.json();
+      if (body.mode === "reset") {
+        tenkyuMode = "normal";
+        cacheTtlMs = VERIFY_RESULT_CACHE_TTL_SECONDS * 1000;
+        verifyCache.clear();
+      } else if (body.mode === "normal" || body.mode === "down") {
+        tenkyuMode = body.mode;
+      } else if (body.mode !== undefined) {
+        return Response.json({ error: "unknown_mode" }, { status: 400 });
+      }
+      if (body.cacheTtlMs !== undefined) {
+        cacheTtlMs = Number(body.cacheTtlMs);
+      }
+      return Response.json({ mode: tenkyuMode, cacheTtlMs });
     }
     if (url.pathname.startsWith("/auth/")) {
       // ログインの画面と流れ（docs/contract.md の 1.3）は、元の要求をそのまま Tenkyu に転送し、応答もそのまま返す。

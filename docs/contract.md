@@ -138,3 +138,78 @@ Tenkyu（Account基盤）と各サービス（engawa、Bunko 等）が Cloudflar
    既存の項目を削除する場合、必須化する場合、または既存の型の意味や挙動を変更する場合は破壊的変更とし、返り値の `version` をインクリメント（例: `1` → `2`）します。
 3. **配備の順序**
    常に Tenkyu（呼び出される側）を先にデプロイし、新旧両方の版に対応した後に各サービス（呼ぶ側）をデプロイします。
+
+---
+
+## 5. 呼ぶ側の実装の手本（転送と覚えておく処理）
+
+各サービス（engawa、Bunko 等）の Worker が Tenkyu を呼び出す際の、最小の手本を示します。実際にテストで動かしている手本は [test/fixtures/service/index.js](../test/fixtures/service/index.js) にあります。
+
+### 5.1. `/auth/*` の転送
+
+ログイン画面や認証フローのリクエストは、元のリクエストをそのまま Service Binding（`env.TENKYU`）へ転送します。
+
+- 利用者が付けた `X-Tenkyu-Service` ヘッダーは信用せず、自サービスの識別子で必ず上書きします。
+- `redirect: "manual"` を指定し、Tenkyu が返すリダイレクトや `Set-Cookie` ヘッダーをそのまま利用者に返します。
+
+```js
+const SERVICE = "engawa"; // 自サービスの識別子
+const SERVICE_HEADER = "X-Tenkyu-Service";
+
+if (url.pathname.startsWith("/auth/")) {
+  const headers = new Headers(request.headers);
+  headers.set(SERVICE_HEADER, SERVICE);
+  return env.TENKYU.fetch(
+    new Request(request, { headers, redirect: "manual" }),
+  );
+}
+```
+
+### 5.2. 検証の結果を覚えておく処理
+
+ログイン済み利用者の操作ごとに毎回 Tenkyu を呼ばず、かつ Tenkyu の一時停止・瞬断でも操作を止めないため、有効な検証結果だけを短い時間（案：60秒）覚えておきます。
+
+- クッキー（`__Host-tenkyu_session`）がなければ、Tenkyu を呼ばずに `401` で断ります。
+- キャッシュの有効期限は「覚えてから TTL 秒後」と「セッションの絶対有効期限（`expires_at`）」の**早いほう**にします。
+- `valid: true` の結果だけを覚えます。`valid: false` の結果や、Tenkyu が応えない（通信エラーや 5xx 応答）ときの失敗は覚えません。
+- 覚えておいた時間の内は、Tenkyu が止まっていても覚えた結果で操作を通します。覚えておいた時間を過ぎたあと Tenkyu が応えないときは、安全のため操作を断ります。
+
+```js
+const SESSION_COOKIE_NAME = "__Host-tenkyu_session";
+const VERIFY_RESULT_CACHE_TTL_SECONDS = 60;
+const verifyCache = new Map();
+
+const verifyWithCache = async (env, token) => {
+  const now = Date.now();
+  const cached = verifyCache.get(token);
+  if (cached && now < cached.until) return cached.result;
+  verifyCache.delete(token);
+
+  let response;
+  try {
+    response = await env.TENKYU.fetch(
+      "https://tenkyu.internal/sessions/verify",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, service: SERVICE }),
+      },
+    );
+  } catch {
+    return { valid: false, reason: "unknown" };
+  }
+  if (!response.ok) {
+    return { valid: false, reason: "unknown" };
+  }
+
+  const result = await response.json();
+  if (result.valid === true) {
+    const until = Math.min(
+      now + VERIFY_RESULT_CACHE_TTL_SECONDS * 1000,
+      result.expires_at * 1000,
+    );
+    verifyCache.set(token, { result, until });
+  }
+  return result;
+};
+```
