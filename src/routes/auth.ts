@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { SERVICE_HEADER } from "../contract";
 import { recordEvent } from "../events/record";
+import { findPrincipalId } from "../identities";
 import { type MailEnv, selectMailSender } from "../mail";
 import type { MailSender } from "../mail/types";
 import { type PrincipalsEnv, selectPrincipalLedger } from "../principals";
@@ -25,6 +26,11 @@ import { sanitizeReturnTo } from "../ui/return-to";
 import { CODE_DIGITS } from "../verifiers/email-code/code";
 import { CODE_TTL_SECONDS, issueCode } from "../verifiers/email-code/issue";
 import { verifyAndResolvePrincipal } from "../verifiers/email-code/principal";
+import { FirebaseKeys } from "../verifiers/firebase/keys";
+import {
+  type FirebaseVerifyOptions,
+  verifyFirebaseIdToken,
+} from "../verifiers/firebase/verify";
 
 type AuthEnv = {
   Bindings: MailEnv &
@@ -32,12 +38,18 @@ type AuthEnv = {
       DB: D1Database;
       /** 宛先とコードの鍵つきハッシュの鍵（Workers の秘密の値。src/verifiers/email-code/issue.ts） */
       EMAIL_HASH_KEY?: string;
+      /** Firebase の ID トークンでのログインを受け付けるか（"true" のときだけ有効） */
+      FIREBASE_ENABLED?: string;
+      /** Firebase のプロジェクト ID。ID トークンの aud / iss の照合に使う */
+      FIREBASE_PROJECT_ID?: string;
     };
   Variables: {
     /** 送信の中身。前で入れてあればそれを使い、なければ設定の `MAILER` から選ぶ（テストで差し替える口） */
     mail?: MailSender;
     /** 主体の台帳。前で入れてあればそれを使い、なければ設定の `PRINCIPALS_BACKEND` から選ぶ（テストで差し替える口） */
     ledger?: PrincipalLedger;
+    /** Firebase の公開鍵の引き当て（テストで差し替える口） */
+    firebaseKeys?: FirebaseVerifyOptions["keys"];
   };
 };
 
@@ -63,6 +75,14 @@ const requireHashKey = (key: string | undefined): string => {
   if (!key) throw new Error("EMAIL_HASH_KEY が空です");
   return key;
 };
+
+const requireFirebaseProjectId = (projectId: string | undefined): string => {
+  if (!projectId) throw new Error("FIREBASE_PROJECT_ID が空です");
+  return projectId;
+};
+
+const defaultFirebaseKeys = new FirebaseKeys();
+const NO_STORE = { "Cache-Control": "no-store" };
 
 // メールアドレスの入力の画面。`?return_to=` の戻り先は、検証してから隠し項目に入れて引き継ぐ
 auth.get("/login", async (c) => {
@@ -270,4 +290,88 @@ auth.post("/logout", csrfProtection(), async (c) => {
   c.header("Set-Cookie", buildClearSessionCookie(), { append: true });
   c.header("Cache-Control", "no-store");
   return c.html(await renderPage(LoggedOutPage()));
+});
+
+const readIdToken = async (request: Request): Promise<string | null> => {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return null;
+  }
+  if (typeof body !== "object" || body === null) return null;
+  const { idToken } = body as Record<string, unknown>;
+  if (typeof idToken !== "string" || idToken === "") return null;
+  return idToken;
+};
+
+const recordFirebaseLoginFailure = async (
+  db: D1Database,
+  service: string,
+  occurredAt: number,
+) => {
+  try {
+    await recordEvent(db, {
+      type: "login",
+      service,
+      method: "firebase",
+      result: "failure",
+      occurredAt,
+    });
+  } catch {
+    // 元の失敗の応答を隠さない
+  }
+};
+
+// Firebase の ID トークンを検証し、identities（provider='firebase'）から主体を引いてセッションを作る。
+// FIREBASE_ENABLED が "true" でないときは、この手段を断る（今-16c）
+auth.post("/firebase", async (c) => {
+  if (c.env.FIREBASE_ENABLED !== "true") {
+    return c.json({ error: "firebase_disabled" }, 403, NO_STORE);
+  }
+  const service = c.req.header(SERVICE_HEADER);
+  if (!service) return c.text("Bad Request", 400);
+
+  const idToken = await readIdToken(c.req.raw);
+  if (!idToken) return c.json({ error: "invalid_request" }, 400, NO_STORE);
+
+  const projectId = requireFirebaseProjectId(c.env.FIREBASE_PROJECT_ID);
+  const now = nowSeconds();
+  const verified = await verifyFirebaseIdToken(idToken, {
+    projectId,
+    keys: c.get("firebaseKeys") ?? defaultFirebaseKeys,
+    now: () => now * 1000,
+  });
+  if (!verified.ok) {
+    await recordFirebaseLoginFailure(c.env.DB, service, now);
+    const status = verified.reason === "keys_unavailable" ? 503 : 401;
+    return c.json({ error: verified.reason }, status, NO_STORE);
+  }
+
+  const principalId = await findPrincipalId(c.env.DB, "firebase", verified.uid);
+  if (principalId === null) {
+    await recordFirebaseLoginFailure(c.env.DB, service, now);
+    return c.json({ error: "identity_disabled" }, 403, NO_STORE);
+  }
+
+  let session: Awaited<ReturnType<SessionStore["create"]>>;
+  try {
+    session = await new SessionStore(c.env.DB, { now: () => now }).create({
+      sub: principalId,
+      service,
+      amr: "firebase",
+      authTime: now,
+      ttlSeconds: SESSION_TTL_SECONDS,
+    });
+  } catch {
+    return c.json({ error: "unavailable" }, 503, NO_STORE);
+  }
+
+  c.header(
+    "Set-Cookie",
+    buildSessionCookie(session.token, { maxAgeSeconds: SESSION_TTL_SECONDS }),
+    { append: true },
+  );
+  c.header("Cache-Control", "no-store");
+  return c.json({ ok: true }, 200);
 });
