@@ -245,14 +245,6 @@ auth.post("/code", csrfProtection(), async (c) => {
       authTime: now,
       ttlSeconds: SESSION_TTL_SECONDS,
     });
-    await recordEvent(c.env.DB, {
-      type: "login",
-      principalId: result.principalId,
-      service,
-      method: "email_code",
-      result: "success",
-      occurredAt: now,
-    });
   } catch {
     return retry(CODE_RETRY_MESSAGES.unavailable, 503, { clearPending: true });
   }
