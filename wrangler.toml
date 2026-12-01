@@ -29,3 +29,5 @@ migrations_dir = "migrations"
 [vars]
 # 主体の台帳の中身（src/principals/index.ts）。今は d1 だけ。Mizucho の中身を足したら切り替える
 PRINCIPALS_BACKEND = "d1"
+# Firebase の ID トークンでのログインを受け付けるか（移行が終わったら "false" にする。今-16c）
+FIREBASE_ENABLED = "true"
