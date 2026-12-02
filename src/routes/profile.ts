@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { SERVICE_HEADER } from "../contract";
+import { type PrincipalsEnv, selectPrincipalLedger } from "../principals";
 import { readSessionCookie } from "../sessions/cookie";
 import { SessionStore } from "../sessions/store";
 import { csrfProtection, issueCsrfToken } from "../ui/csrf";
@@ -7,7 +8,7 @@ import { renderPage } from "../ui/layout";
 import { PROFILE_NAME_MAX_LENGTH, ProfilePage } from "../ui/profile";
 
 type ProfileEnv = {
-  Bindings: {
+  Bindings: PrincipalsEnv & {
     DB: D1Database;
   };
   Variables: {
@@ -86,7 +87,9 @@ profile.use("*", async (c, next) => {
   if (!service) return c.text("Bad Request", 400, NO_STORE);
   const token = readSessionCookie(c.req.raw);
   if (!token) return c.json({ error: "unauthorized" }, 401, NO_STORE);
-  const verified = await new SessionStore(c.env.DB).verify(token, service);
+  const verified = await new SessionStore(c.env.DB, {
+    ledger: selectPrincipalLedger(c.env),
+  }).verify(token, service);
   if (!verified.valid) return c.json({ error: "unauthorized" }, 401, NO_STORE);
   c.set("principalId", verified.sub);
   c.set("service", verified.service);

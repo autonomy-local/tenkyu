@@ -11,11 +11,12 @@ import {
   parseAllowedServices,
   registerEmailIdentity,
 } from "../identities/register";
+import { type PrincipalsEnv, selectPrincipalLedger } from "../principals";
 import { SessionStore } from "../sessions/store";
 import { hashDestination } from "../verifiers/email-code/issue";
 
 type ContractEnv = {
-  Bindings: {
+  Bindings: PrincipalsEnv & {
     DB: D1Database;
     EMAIL_HASH_KEY?: string;
     /** identity の事前登録を許すサービス識別子（カンマ区切り）。未設定は全拒否 */
@@ -55,7 +56,9 @@ const NO_STORE = { "Cache-Control": "no-store" };
 contract.post("/verify", async (c) => {
   const input = await readRequest(c.req.raw);
   const result: VerifySessionResponse = input
-    ? await new SessionStore(c.env.DB).verify(input.token, input.service)
+    ? await new SessionStore(c.env.DB, {
+        ledger: selectPrincipalLedger(c.env),
+      }).verify(input.token, input.service)
     : { valid: false, reason: "unknown", version: CONTRACT_VERSION };
   return c.json(result, 200, NO_STORE);
 });

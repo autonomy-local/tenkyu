@@ -212,10 +212,11 @@ auth.post("/code", csrfProtection(), async (c) => {
   const code = typeof form.code === "string" ? form.code.trim() : "";
   if (!CODE_PATTERN.test(code)) return retry(CODE_RETRY_MESSAGES.format, 400);
 
+  const ledger = c.get("ledger") ?? selectPrincipalLedger(c.env);
   const result = await verifyAndResolvePrincipal(pending.email, code, {
     db: c.env.DB,
     hashKey,
-    ledger: c.get("ledger") ?? selectPrincipalLedger(c.env),
+    ledger,
     service,
     now: () => now,
   });
@@ -245,7 +246,10 @@ auth.post("/code", csrfProtection(), async (c) => {
   // コードはもう使用済みなので、ここで失敗したら途中の情報を消し、入れ直しに向ける
   let session: Awaited<ReturnType<SessionStore["create"]>>;
   try {
-    session = await new SessionStore(c.env.DB, { now: () => now }).create({
+    session = await new SessionStore(c.env.DB, {
+      now: () => now,
+      ledger,
+    }).create({
       sub: result.principalId,
       service,
       amr: "email_code",
@@ -355,7 +359,10 @@ auth.post("/firebase", async (c) => {
 
   let session: Awaited<ReturnType<SessionStore["create"]>>;
   try {
-    session = await new SessionStore(c.env.DB, { now: () => now }).create({
+    session = await new SessionStore(c.env.DB, {
+      now: () => now,
+      ledger: c.get("ledger") ?? selectPrincipalLedger(c.env),
+    }).create({
       sub: principalId,
       service,
       amr: "firebase",

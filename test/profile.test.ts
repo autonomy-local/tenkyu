@@ -87,9 +87,17 @@ const verifyViaEndpoint = async (token: string, service = SERVICE) => {
 };
 
 beforeEach(async () => {
+  const now = Math.floor(Date.now() / 1000);
   await env.DB.batch([
     env.DB.prepare("DELETE FROM principal_profiles"),
     env.DB.prepare("DELETE FROM sessions"),
+    env.DB.prepare("DELETE FROM local_principals"),
+    env.DB.prepare(
+      "INSERT INTO local_principals (id, status, created_at) VALUES (?, 'active', ?)",
+    ).bind("p-1", now),
+    env.DB.prepare(
+      "INSERT INTO local_principals (id, status, created_at) VALUES (?, 'active', ?)",
+    ).bind("p-2", now),
   ]);
 });
 

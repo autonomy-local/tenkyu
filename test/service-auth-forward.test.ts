@@ -43,6 +43,12 @@ const setServiceControl = async (body: Record<string, unknown>) => {
 
 beforeEach(async () => {
   await env.DB.prepare("DELETE FROM sessions").run();
+  await env.DB.prepare("DELETE FROM local_principals").run();
+  await env.DB.prepare(
+    "INSERT INTO local_principals (id, status, created_at) VALUES (?, 'active', ?)",
+  )
+    .bind("p-forward", Math.floor(Date.now() / 1000))
+    .run();
 });
 
 afterEach(async () => {
