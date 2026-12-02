@@ -57,6 +57,7 @@ export default defineConfig({
           ),
           EMAIL_HASH_KEY: "test-fixture-hash-key",
           IDENTITY_REGISTER_ALLOWED_SERVICES: "fixture",
+          MAILER: "memory",
         },
         // 結合テスト：仮のサービスの Worker を並べて立て、Service Binding で Tenkyu を呼ばせる。
         // テストの中の Tenkyu は「vitest-pool-workers-runner-<test.name>」という名前で立つので、その名前に結ぶ
