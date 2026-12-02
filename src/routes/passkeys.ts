@@ -3,6 +3,9 @@ import { SERVICE_HEADER } from "../contract";
 import { type PrincipalsEnv, selectPrincipalLedger } from "../principals";
 import { readSessionCookie } from "../sessions/cookie";
 import { SessionStore } from "../sessions/store";
+import { csrfProtection, issueCsrfToken } from "../ui/csrf";
+import { renderPage } from "../ui/layout";
+import { PasskeysPage } from "../ui/passkeys";
 import {
   deletePasskey,
   listPasskeys,
@@ -41,13 +44,98 @@ passkeys.use("*", async (c, next) => {
   await next();
 });
 
-// 自分のパスキーの一覧（名前、登録日、最後に使った日）
+// 自分のパスキーの一覧（HTML 画面、または JSON）
 passkeys.get("/", async (c) => {
   const rows = await listPasskeys({
     db: c.env.DB,
     principalId: c.get("principalId"),
   });
+  if (c.req.header("Accept")?.includes("text/html")) {
+    const csrfToken = issueCsrfToken(c);
+    c.header("Cache-Control", "no-store");
+    return c.html(
+      await renderPage(PasskeysPage({ csrfToken, passkeys: rows })),
+    );
+  }
   return c.json({ passkeys: rows }, 200, NO_STORE);
+});
+
+// HTML フォームからのパスキーの名前変更（CSRF 保護つき）
+passkeys.post("/:id/rename", csrfProtection(), async (c) => {
+  const form = await c.req.parseBody();
+  const name = typeof form.name === "string" ? form.name : "";
+  const principalId = c.get("principalId");
+
+  const result = await renamePasskey({
+    db: c.env.DB,
+    principalId,
+    passkeyId: c.req.param("id"),
+    name,
+  });
+
+  const rows = await listPasskeys({ db: c.env.DB, principalId });
+  const csrfToken = issueCsrfToken(c);
+  c.header("Cache-Control", "no-store");
+
+  if (!result.ok) {
+    const status = result.reason === "invalid_name" ? 400 : 404;
+    const error =
+      result.reason === "invalid_name"
+        ? "パスキーの名前を入れてください。"
+        : "パスキーが見つかりませんでした。";
+    return c.html(
+      await renderPage(PasskeysPage({ csrfToken, passkeys: rows, error })),
+      status,
+    );
+  }
+
+  return c.html(
+    await renderPage(
+      PasskeysPage({
+        csrfToken,
+        passkeys: rows,
+        status: "パスキーの名前を変更しました。",
+      }),
+    ),
+  );
+});
+
+// HTML フォームからのパスキーの削除（CSRF 保護つき）
+passkeys.post("/:id/delete", csrfProtection(), async (c) => {
+  const principalId = c.get("principalId");
+  const result = await deletePasskey({
+    db: c.env.DB,
+    principalId,
+    passkeyId: c.req.param("id"),
+    service: c.get("service"),
+  });
+
+  const rows = await listPasskeys({ db: c.env.DB, principalId });
+  const csrfToken = issueCsrfToken(c);
+  c.header("Cache-Control", "no-store");
+
+  if (!result.ok) {
+    return c.html(
+      await renderPage(
+        PasskeysPage({
+          csrfToken,
+          passkeys: rows,
+          error: "パスキーが見つかりませんでした。",
+        }),
+      ),
+      404,
+    );
+  }
+
+  return c.html(
+    await renderPage(
+      PasskeysPage({
+        csrfToken,
+        passkeys: rows,
+        status: "パスキーを削除しました。",
+      }),
+    ),
+  );
 });
 
 const readName = async (request: Request): Promise<string | null> => {

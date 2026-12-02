@@ -131,3 +131,56 @@ export const alert = style({
   color: vars.color.text,
   fontSize: vars.fontSize.sm,
 });
+
+export const list = style({
+  listStyle: "none",
+  padding: 0,
+  margin: 0,
+  display: "flex",
+  flexDirection: "column",
+  gap: vars.space.lg,
+});
+
+export const card = style({
+  backgroundColor: vars.color.surface,
+  border: `1px solid ${vars.color.border}`,
+  borderRadius: vars.radius.md,
+  padding: vars.space.md,
+});
+
+export const cardTitle = style({
+  margin: `0 0 ${vars.space.xs}`,
+  fontSize: vars.fontSize.base,
+  fontWeight: 700,
+});
+
+export const meta = style({
+  margin: `0 0 ${vars.space.md}`,
+  color: vars.color.textMuted,
+  fontSize: vars.fontSize.sm,
+});
+
+export const dangerForm = style({
+  marginTop: vars.space.sm,
+});
+
+export const dangerButton = style({
+  display: "block",
+  width: "100%",
+  minHeight: "48px",
+  padding: `${vars.space.sm} ${vars.space.md}`,
+  fontSize: vars.fontSize.base,
+  fontFamily: "inherit",
+  fontWeight: 700,
+  color: "#b42318",
+  backgroundColor: vars.color.surface,
+  border: "2px solid #b42318",
+  borderRadius: vars.radius.md,
+  cursor: "pointer",
+  selectors: {
+    "&:focus": {
+      outline: `3px solid ${vars.color.focus}`,
+      outlineOffset: "2px",
+    },
+  },
+});
