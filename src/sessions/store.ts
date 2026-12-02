@@ -15,7 +15,7 @@ const systemClock: Clock = () => Math.floor(Date.now() / 1000);
 
 export type SessionStoreOptions = {
   now?: Clock;
-  /** 主体の台帳の差し込み口。渡されたときだけ作成時に同時セッションの上限を守る */
+  /** 主体の台帳の差し込み口。渡されたときだけ同時セッションの上限と無操作タイムアウトを守る */
   ledger?: PrincipalLedger;
 };
 
@@ -38,10 +38,12 @@ export type CreatedSession = {
 };
 
 type SessionRow = {
+  id: string;
   sub: string;
   service: string;
   amr: AuthMethod;
   auth_time: number;
+  last_active_at: number;
   expires_at: number;
   revoked_at: number | null;
 };
@@ -56,9 +58,9 @@ const fail = (reason: VerifyFailureReason): VerifySessionResponse => ({
  * セッションの作成・検証・ログアウト・失効（docs/contract.md の 1.1、1.2、2.）。
  * トークンは平文で持たず、`sessions.id` にはハッシュ（hashSessionId）を入れる。
  * 作成は `login`、ログアウトは `logout`、失効は `session_revoke`、
- * 同時セッションの上限で切ったときは `session_limit_exceeded` として auth_events に残す（docs/events.md）。
+ * 同時セッションの上限で切ったときは `session_limit_exceeded`、
+ * 無操作で切ったときは `session_timeout` として auth_events に残す（docs/events.md）。
  * 記録するのは行を変えたときだけ。失効させるものがなかった操作は残さない。
- * 無操作（idle_timeout）の判定は、ここではしない（今-12b）。
  */
 export class SessionStore {
   private readonly now: Clock;
@@ -113,7 +115,7 @@ export class SessionStore {
     try {
       row = await this.db
         .prepare(
-          "SELECT sub, service, amr, auth_time, expires_at, revoked_at FROM sessions WHERE id = ?",
+          "SELECT id, sub, service, amr, auth_time, last_active_at, expires_at, revoked_at FROM sessions WHERE id = ?",
         )
         .bind(await hashSessionId(token))
         .first<SessionRow>();
@@ -122,15 +124,26 @@ export class SessionStore {
     }
     if (!row || row.service !== service) return fail("unknown");
     if (row.revoked_at !== null) {
-      const limitExceeded = await this.db
+      const reasonEvent = await this.db
         .prepare(
-          "SELECT 1 FROM auth_events WHERE event_type = 'session_limit_exceeded' AND sub = ? AND service = ? AND created_at = ? LIMIT 1",
+          "SELECT event_type FROM auth_events WHERE event_type IN ('session_limit_exceeded', 'session_timeout') AND sub = ? AND service = ? AND created_at = ? LIMIT 1",
         )
         .bind(row.sub, row.service, row.revoked_at)
-        .first();
-      return fail(limitExceeded ? "limit_exceeded" : "revoked");
+        .first<{ event_type: string }>();
+      if (reasonEvent?.event_type === "session_limit_exceeded") {
+        return fail("limit_exceeded");
+      }
+      if (reasonEvent?.event_type === "session_timeout") {
+        return fail("idle_timeout");
+      }
+      return fail("revoked");
     }
-    if (row.expires_at <= this.now()) return fail("expired");
+    const now = this.now();
+    if (row.expires_at <= now) return fail("expired");
+    if (this.ledger) {
+      const idleFailure = await this.enforceIdleTimeout(row, now);
+      if (idleFailure) return idleFailure;
+    }
     return {
       valid: true,
       sub: row.sub,
@@ -183,6 +196,51 @@ export class SessionStore {
       occurredAt: now,
     });
     return true;
+  }
+
+  private async enforceIdleTimeout(
+    row: SessionRow,
+    now: number,
+  ): Promise<VerifySessionResponse | null> {
+    if (!this.ledger) return null;
+    let policy: SessionPolicy;
+    try {
+      const result = await this.ledger.getSessionPolicy(row.sub, row.service);
+      if (!result.ok) return fail("unknown");
+      policy = result.value;
+    } catch {
+      return fail("unknown");
+    }
+
+    if (now - row.last_active_at >= policy.idle_timeout_seconds) {
+      const revoked = await this.db
+        .prepare(
+          "UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL RETURNING amr",
+        )
+        .bind(now, row.id)
+        .first<{ amr: AuthMethod }>();
+      if (revoked) {
+        await recordEvent(this.db, {
+          type: "session_timeout",
+          principalId: row.sub,
+          service: row.service,
+          method: revoked.amr,
+          result: "success",
+          occurredAt: now,
+        });
+      }
+      return fail("idle_timeout");
+    }
+
+    if (row.last_active_at < now) {
+      await this.db
+        .prepare(
+          "UPDATE sessions SET last_active_at = ? WHERE id = ? AND revoked_at IS NULL AND expires_at > ?",
+        )
+        .bind(now, row.id, now)
+        .run();
+    }
+    return null;
   }
 
   private async enforceConcurrencyLimit(

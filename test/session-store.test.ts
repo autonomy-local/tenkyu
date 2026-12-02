@@ -347,3 +347,159 @@ describe("SessionStore の記録（auth_events）", () => {
     ]);
   });
 });
+
+describe("SessionStore の無操作タイムアウト（今-12b）", () => {
+  const createPrincipal = async (ledger: FakePrincipalLedger) => {
+    const res = await ledger.createPrincipal();
+    if (!res.ok) throw new Error("テスト用の主体を作れませんでした");
+    return res.value.principal_id;
+  };
+
+  beforeEach(async () => {
+    await env.DB.prepare("DELETE FROM auth_events").run();
+  });
+
+  it("無操作の時間を過ぎたセッションの検証が idle_timeout で失敗する", async () => {
+    const ledger = new FakePrincipalLedger(() => now);
+    const sub = await createPrincipal(ledger);
+    ledger.policies.set(`${sub}:engawa`, {
+      max_concurrent_sessions: 1,
+      idle_timeout_seconds: 1800,
+    });
+    const idleStore = new SessionStore(env.DB, { now: () => now, ledger });
+
+    const created = await idleStore.create({
+      ...input,
+      sub,
+      ttlSeconds: 7200,
+    });
+    now += 1800;
+
+    expect(await idleStore.verify(created.token, "engawa")).toEqual({
+      valid: false,
+      reason: "idle_timeout",
+      version: CONTRACT_VERSION,
+    });
+    // 失効済みのセッションを再度検証しても idle_timeout を返す
+    expect(await idleStore.verify(created.token, "engawa")).toEqual({
+      valid: false,
+      reason: "idle_timeout",
+      version: CONTRACT_VERSION,
+    });
+  });
+
+  it("時間内に検証すると、最終の操作の時刻が進み、期限が延びる", async () => {
+    const ledger = new FakePrincipalLedger(() => now);
+    const sub = await createPrincipal(ledger);
+    ledger.policies.set(`${sub}:engawa`, {
+      max_concurrent_sessions: 1,
+      idle_timeout_seconds: 1800,
+    });
+    const idleStore = new SessionStore(env.DB, { now: () => now, ledger });
+
+    const created = await idleStore.create({
+      ...input,
+      sub,
+      ttlSeconds: 7200,
+    });
+    now += 1000;
+    expect(await idleStore.verify(created.token, "engawa")).toMatchObject({
+      valid: true,
+      sub,
+      service: "engawa",
+    });
+
+    const row = await env.DB.prepare(
+      "SELECT last_active_at FROM sessions WHERE id = ?",
+    )
+      .bind(created.id)
+      .first<{ last_active_at: number }>();
+    expect(row?.last_active_at).toBe(1_700_001_000);
+
+    // 作成から 2000 秒後でも、前回の操作から 1000 秒後なので有効のまま
+    now += 1000;
+    expect(await idleStore.verify(created.token, "engawa")).toMatchObject({
+      valid: true,
+      sub,
+    });
+
+    // その時点から 1800 秒経つと無操作で切れる
+    now += 1800;
+    expect(await idleStore.verify(created.token, "engawa")).toEqual({
+      valid: false,
+      reason: "idle_timeout",
+      version: CONTRACT_VERSION,
+    });
+  });
+
+  it("auth_events に無操作で切れた記録（session_timeout）が入り、重複しない", async () => {
+    const ledger = new FakePrincipalLedger(() => now);
+    const sub = await createPrincipal(ledger);
+    ledger.policies.set(`${sub}:engawa`, {
+      max_concurrent_sessions: 1,
+      idle_timeout_seconds: 600,
+    });
+    const idleStore = new SessionStore(env.DB, { now: () => now, ledger });
+
+    const created = await idleStore.create({
+      ...input,
+      sub,
+      ttlSeconds: 7200,
+    });
+    now += 600;
+    await idleStore.verify(created.token, "engawa");
+    now += 10;
+    await idleStore.verify(created.token, "engawa");
+
+    const rows = (
+      await env.DB.prepare(
+        "SELECT event_type, sub, service, amr, result, created_at FROM auth_events ORDER BY rowid",
+      ).all<{
+        event_type: string;
+        sub: string;
+        service: string;
+        amr: string;
+        result: string;
+        created_at: number;
+      }>()
+    ).results;
+    expect(rows).toEqual([
+      {
+        event_type: "login",
+        sub,
+        service: "engawa",
+        amr: "email_code",
+        result: "success",
+        created_at: 1_700_000_000,
+      },
+      {
+        event_type: "session_timeout",
+        sub,
+        service: "engawa",
+        amr: "email_code",
+        result: "success",
+        created_at: 1_700_000_600,
+      },
+    ]);
+  });
+
+  it("台帳からポリシーを取れないときは安全側（unknown）で失敗する", async () => {
+    const ledger = new FakePrincipalLedger(() => now);
+    const sub = await createPrincipal(ledger);
+    const idleStore = new SessionStore(env.DB, { now: () => now, ledger });
+
+    const created = await idleStore.create({
+      ...input,
+      sub,
+      ttlSeconds: 7200,
+    });
+    // 台帳から主体が消えた・エラーを返す状態を再現
+    ledger.principals.length = 0;
+
+    expect(await idleStore.verify(created.token, "engawa")).toEqual({
+      valid: false,
+      reason: "unknown",
+      version: CONTRACT_VERSION,
+    });
+  });
+});
