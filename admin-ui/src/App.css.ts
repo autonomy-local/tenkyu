@@ -296,3 +296,56 @@ export const tableWrapper = style({
   border: `1px solid ${vars.color.border}`,
   borderRadius: vars.borderRadius.sm,
 });
+
+export const detailPanel = style({
+  marginTop: vars.space.md,
+  paddingTop: vars.space.md,
+  borderTop: `1px solid ${vars.color.border}`,
+  display: "flex",
+  flexDirection: "column",
+  gap: vars.space.md,
+});
+
+export const sectionHeader = style({
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: vars.space.sm,
+  flexWrap: "wrap",
+});
+
+export const subTitle = style({
+  margin: 0,
+  fontSize: vars.fontSize.base,
+  fontWeight: 600,
+  color: vars.color.text,
+});
+
+export const dangerButton = style({
+  padding: `${vars.space.xs} ${vars.space.sm}`,
+  fontSize: vars.fontSize.xs,
+  fontWeight: 600,
+  color: "#ffffff",
+  backgroundColor: vars.color.danger,
+  border: "none",
+  borderRadius: vars.borderRadius.sm,
+  cursor: "pointer",
+  selectors: {
+    "&:hover:not(:disabled)": {
+      opacity: 0.9,
+    },
+    "&:disabled": {
+      opacity: 0.6,
+      cursor: "not-allowed",
+    },
+  },
+});
+
+export const notice = style({
+  padding: `${vars.space.sm} ${vars.space.md}`,
+  fontSize: vars.fontSize.sm,
+  color: "#166534",
+  backgroundColor: "#dcfce7",
+  border: "1px solid #bbf7d0",
+  borderRadius: vars.borderRadius.sm,
+});
