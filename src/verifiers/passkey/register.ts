@@ -9,6 +9,7 @@ import {
   type RegistrationResponseJSON,
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
+import { recordEvent } from "../../events/record";
 import { link } from "../../identities/index";
 import {
   type ConsumeChallengeFailure,
@@ -104,6 +105,8 @@ export type VerifyRegistrationInput = BaseOptions & {
   name: string;
   /** passkeys と identities の行の ID を作る関数。テストで差し替える */
   newId?: () => string;
+  /** 操作元のサービス識別子（auth_events.service）。渡されたときだけ auth_events に残す */
+  service?: string;
 };
 
 export type VerifyRegistrationFailure =
@@ -149,15 +152,32 @@ export const verifyRegistration = async (
   input: VerifyRegistrationInput,
 ): Promise<VerifyRegistrationResult> => {
   const now = (input.now ?? (() => Math.floor(Date.now() / 1000)))();
+  const record = async (result: "success" | "failure") => {
+    if (input.service === undefined) return;
+    await recordEvent(input.db, {
+      type: "code_verify",
+      principalId: input.principalId,
+      service: input.service,
+      method: PASSKEY_PROVIDER,
+      result,
+      occurredAt: now,
+    });
+  };
+  const fail = async (
+    reason: VerifyRegistrationFailure,
+  ): Promise<VerifyRegistrationResult> => {
+    await record("failure");
+    return { ok: false, reason };
+  };
+
   const challenge = challengeOf(input.response);
-  if (challenge === null) return { ok: false, reason: "invalid_response" };
+  if (challenge === null) return fail("invalid_response");
 
   const consumed = await consumeChallenge(challenge, {
     db: input.db,
     now: () => now,
   });
-  if (!consumed.ok)
-    return { ok: false, reason: `challenge_${consumed.reason}` };
+  if (!consumed.ok) return fail(`challenge_${consumed.reason}`);
 
   const userVerification = input.userVerification ?? DEFAULT_USER_VERIFICATION;
   let verification: Awaited<ReturnType<typeof verifyRegistrationResponse>>;
@@ -171,10 +191,9 @@ export const verifyRegistration = async (
     });
   } catch {
     // 理由（どの確かめに落ちたか）は利用者に返さない
-    return { ok: false, reason: "verification_failed" };
+    return fail("verification_failed");
   }
-  if (!verification.verified)
-    return { ok: false, reason: "verification_failed" };
+  if (!verification.verified) return fail("verification_failed");
 
   const { credential } = verification.registrationInfo;
   const newId = input.newId ?? (() => crypto.randomUUID());
@@ -187,7 +206,7 @@ export const verifyRegistration = async (
     credential.id,
     { now: () => now, newId },
   );
-  if (!linked.ok) return { ok: false, reason: "already_registered" };
+  if (!linked.ok) return fail("already_registered");
 
   const passkeyId = newId();
   await input.db
@@ -204,5 +223,6 @@ export const verifyRegistration = async (
       now,
     )
     .run();
+  await record("success");
   return { ok: true, passkeyId, credentialId: credential.id };
 };
