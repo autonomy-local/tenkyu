@@ -203,3 +203,96 @@ export const statusDisabled = style({
   color: vars.color.danger,
   backgroundColor: "#fee2e2",
 });
+
+export const nav = style({
+  display: "flex",
+  gap: vars.space.sm,
+  marginBottom: vars.space.lg,
+  flexWrap: "wrap",
+});
+
+export const navButton = style({
+  padding: `${vars.space.sm} ${vars.space.md}`,
+  fontSize: vars.fontSize.sm,
+  fontWeight: 600,
+  color: vars.color.textMuted,
+  backgroundColor: vars.color.surface,
+  border: `1px solid ${vars.color.border}`,
+  borderRadius: vars.borderRadius.sm,
+  cursor: "pointer",
+});
+
+export const navButtonActive = style({
+  padding: `${vars.space.sm} ${vars.space.md}`,
+  fontSize: vars.fontSize.sm,
+  fontWeight: 600,
+  color: "#ffffff",
+  backgroundColor: vars.color.primary,
+  border: `1px solid ${vars.color.primary}`,
+  borderRadius: vars.borderRadius.sm,
+  cursor: "pointer",
+});
+
+export const filterGrid = style({
+  display: "grid",
+  gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+  gap: vars.space.md,
+});
+
+export const fieldGroup = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: vars.space.xs,
+});
+
+export const fieldLabel = style({
+  fontSize: vars.fontSize.xs,
+  fontWeight: 600,
+  color: vars.color.textMuted,
+});
+
+export const select = style({
+  width: "100%",
+  padding: `${vars.space.sm} ${vars.space.md}`,
+  fontSize: vars.fontSize.sm,
+  color: vars.color.text,
+  backgroundColor: vars.color.surface,
+  border: `1px solid ${vars.color.border}`,
+  borderRadius: vars.borderRadius.sm,
+});
+
+export const filterInput = style({
+  width: "100%",
+  padding: `${vars.space.sm} ${vars.space.md}`,
+  fontSize: vars.fontSize.sm,
+  color: vars.color.text,
+  backgroundColor: vars.color.surface,
+  border: `1px solid ${vars.color.border}`,
+  borderRadius: vars.borderRadius.sm,
+});
+
+export const secondaryButton = style({
+  padding: `${vars.space.sm} ${vars.space.md}`,
+  fontSize: vars.fontSize.sm,
+  fontWeight: 600,
+  color: vars.color.text,
+  backgroundColor: vars.color.surface,
+  border: `1px solid ${vars.color.border}`,
+  borderRadius: vars.borderRadius.sm,
+  cursor: "pointer",
+  selectors: {
+    "&:hover:not(:disabled)": {
+      backgroundColor: vars.color.surfaceMuted,
+    },
+    "&:disabled": {
+      opacity: 0.6,
+      cursor: "not-allowed",
+    },
+  },
+});
+
+export const tableWrapper = style({
+  overflowX: "auto",
+  border: `1px solid ${vars.color.border}`,
+  borderRadius: vars.borderRadius.sm,
+});
