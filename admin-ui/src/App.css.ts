@@ -61,3 +61,145 @@ export const cardDescription = style({
   color: vars.color.textMuted,
   lineHeight: 1.6,
 });
+
+export const form = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: vars.space.md,
+  marginTop: vars.space.md,
+});
+
+export const modeGroup = style({
+  display: "flex",
+  gap: vars.space.lg,
+  flexWrap: "wrap",
+});
+
+export const modeLabel = style({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: vars.space.xs,
+  fontSize: vars.fontSize.sm,
+  color: vars.color.text,
+  cursor: "pointer",
+});
+
+export const searchRow = style({
+  display: "flex",
+  gap: vars.space.sm,
+  flexWrap: "wrap",
+});
+
+export const input = style({
+  flex: "1 1 260px",
+  padding: `${vars.space.sm} ${vars.space.md}`,
+  fontSize: vars.fontSize.sm,
+  color: vars.color.text,
+  backgroundColor: vars.color.surface,
+  border: `1px solid ${vars.color.border}`,
+  borderRadius: vars.borderRadius.sm,
+  outline: "none",
+});
+
+export const button = style({
+  padding: `${vars.space.sm} ${vars.space.lg}`,
+  fontSize: vars.fontSize.sm,
+  fontWeight: 600,
+  color: "#ffffff",
+  backgroundColor: vars.color.primary,
+  border: "none",
+  borderRadius: vars.borderRadius.sm,
+  cursor: "pointer",
+  selectors: {
+    "&:hover:not(:disabled)": {
+      backgroundColor: vars.color.primaryHover,
+    },
+    "&:disabled": {
+      opacity: 0.6,
+      cursor: "not-allowed",
+    },
+  },
+});
+
+export const alert = style({
+  marginTop: vars.space.md,
+  padding: `${vars.space.sm} ${vars.space.md}`,
+  fontSize: vars.fontSize.sm,
+  color: vars.color.danger,
+  backgroundColor: "#fef2f2",
+  border: "1px solid #fecaca",
+  borderRadius: vars.borderRadius.sm,
+});
+
+export const resultSection = style({
+  marginTop: vars.space.lg,
+  display: "flex",
+  flexDirection: "column",
+  gap: vars.space.md,
+});
+
+export const principalBox = style({
+  border: `1px solid ${vars.color.border}`,
+  borderRadius: vars.borderRadius.md,
+  padding: vars.space.md,
+  backgroundColor: vars.color.surfaceMuted,
+});
+
+export const principalIdRow = style({
+  display: "flex",
+  alignItems: "center",
+  gap: vars.space.sm,
+  marginBottom: vars.space.sm,
+  flexWrap: "wrap",
+});
+
+export const mono = style({
+  fontFamily: vars.fontFamily.mono,
+  fontSize: vars.fontSize.sm,
+  color: vars.color.text,
+  wordBreak: "break-all",
+});
+
+export const table = style({
+  width: "100%",
+  borderCollapse: "collapse",
+  backgroundColor: vars.color.surface,
+  borderRadius: vars.borderRadius.sm,
+  overflow: "hidden",
+  fontSize: vars.fontSize.sm,
+});
+
+export const th = style({
+  textAlign: "left",
+  padding: `${vars.space.sm} ${vars.space.md}`,
+  borderBottom: `1px solid ${vars.color.border}`,
+  color: vars.color.textMuted,
+  fontWeight: 600,
+  fontSize: vars.fontSize.xs,
+});
+
+export const td = style({
+  padding: `${vars.space.sm} ${vars.space.md}`,
+  borderBottom: `1px solid ${vars.color.border}`,
+  color: vars.color.text,
+});
+
+export const statusActive = style({
+  display: "inline-block",
+  padding: `2px ${vars.space.sm}`,
+  borderRadius: vars.borderRadius.full,
+  fontSize: vars.fontSize.xs,
+  fontWeight: 500,
+  color: "#166534",
+  backgroundColor: "#dcfce7",
+});
+
+export const statusDisabled = style({
+  display: "inline-block",
+  padding: `2px ${vars.space.sm}`,
+  borderRadius: vars.borderRadius.full,
+  fontSize: vars.fontSize.xs,
+  fontWeight: 500,
+  color: vars.color.danger,
+  backgroundColor: "#fee2e2",
+});
