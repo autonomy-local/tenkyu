@@ -6,6 +6,7 @@ import {
   type RegisterIdentityResponse,
   type VerifySessionResponse,
 } from "../contract";
+import { recordEvent } from "../events/record";
 import {
   parseAllowedServices,
   registerEmailIdentity,
@@ -68,25 +69,35 @@ contract.post("/logout", async (c) => {
   return c.json(result, 200, NO_STORE);
 });
 
+type ParsedRegisterRequest =
+  | { ok: true; email: string; principalId: string; service: string }
+  | { ok: false; service: string };
+
 const readRegisterRequest = async (
   request: Request,
-): Promise<{ email: string; principalId: string; service: string } | null> => {
+): Promise<ParsedRegisterRequest> => {
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return null;
+    return { ok: false, service: "unknown" };
   }
-  if (typeof body !== "object" || body === null) return null;
+  if (typeof body !== "object" || body === null) {
+    return { ok: false, service: "unknown" };
+  }
   const { email, principalId, service } = body as Record<string, unknown>;
+  const safeService =
+    typeof service === "string" && service.trim() !== ""
+      ? service.trim()
+      : "unknown";
   if (
     typeof email !== "string" ||
     typeof principalId !== "string" ||
     typeof service !== "string"
   ) {
-    return null;
+    return { ok: false, service: safeService };
   }
-  return { email, principalId, service };
+  return { ok: true, email, principalId, service };
 };
 
 const REGISTER_FAILURE_STATUS: Record<
@@ -107,7 +118,14 @@ export const identityContract = new Hono<ContractEnv>();
 
 identityContract.post("/register", async (c) => {
   const input = await readRegisterRequest(c.req.raw);
-  if (!input) {
+  if (!input.ok) {
+    await recordEvent(c.env.DB, {
+      type: "admin_action",
+      service: input.service,
+      method: "email_code",
+      result: "failure",
+      occurredAt: Math.floor(Date.now() / 1000),
+    });
     const body: RegisterIdentityResponse = {
       ok: false,
       reason: "invalid_request",

@@ -213,6 +213,49 @@ describe("POST /identities/register (Service Binding)", () => {
     expect(JSON.stringify(results)).not.toContain("@");
   });
 
+  it("必須項目が欠けた形式不正の要求でも 400 を返し、auth_events に失敗を記録する", async () => {
+    const missingEmailRes = await registerViaService({
+      principalId: PRINCIPAL_ID,
+      service: SERVICE,
+    });
+    expect(missingEmailRes.status).toBe(400);
+    expect(await missingEmailRes.json()).toEqual({
+      ok: false,
+      reason: "invalid_request",
+      version: CONTRACT_VERSION,
+    });
+
+    const malformedJsonRes = await env.SERVICE.fetch(
+      `${ORIGIN}/register-identity`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "not-json",
+      },
+    );
+    expect(malformedJsonRes.status).toBe(400);
+
+    const { results } = await env.DB.prepare(
+      "SELECT event_type, sub, service, amr, result FROM auth_events ORDER BY rowid",
+    ).all<Record<string, unknown>>();
+    expect(results).toEqual([
+      {
+        event_type: "admin_action",
+        sub: null,
+        service: SERVICE,
+        amr: EMAIL_CODE_PROVIDER,
+        result: "failure",
+      },
+      {
+        event_type: "admin_action",
+        sub: null,
+        service: "unknown",
+        amr: EMAIL_CODE_PROVIDER,
+        result: "failure",
+      },
+    ]);
+  });
+
   it("登録した後にそのメールアドレスで6桁のコードのログインをしたとき、登録した principalId のセッションを作る", async () => {
     const regRes = await registerViaService({
       email: TEST_EMAIL,
