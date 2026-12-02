@@ -49,6 +49,93 @@ const devAdminApiMock = (): Plugin => ({
       res.statusCode = 200;
       res.end(JSON.stringify({ principals: match }));
     });
+
+    const mockEvents = [
+      {
+        id: "ev-5",
+        event_type: "admin_action",
+        sub: "p-1",
+        service: "admin",
+        amr: null,
+        result: "success",
+        created_at: 1_700_120_000,
+      },
+      {
+        id: "ev-4",
+        event_type: "login",
+        sub: "p-1",
+        service: "engawa",
+        amr: "passkey",
+        result: "success",
+        created_at: 1_700_110_000,
+      },
+      {
+        id: "ev-3",
+        event_type: "code_verify",
+        sub: "p-2",
+        service: "bunko",
+        amr: "email_code",
+        result: "failure",
+        created_at: 1_700_100_000,
+      },
+      {
+        id: "ev-2",
+        event_type: "code_issue",
+        sub: null,
+        service: "bunko",
+        amr: "email_code",
+        result: "success",
+        created_at: 1_700_090_000,
+      },
+      {
+        id: "ev-1",
+        event_type: "session_revoke",
+        sub: "p-1",
+        service: "engawa",
+        amr: null,
+        result: "success",
+        created_at: 1_700_080_000,
+      },
+    ];
+
+    server.middlewares.use("/admin/api/events", (req, res, next) => {
+      if (req.method !== "GET") return next();
+      const url = new URL(req.url ?? "/", "http://localhost");
+      const sub = url.searchParams.get("sub")?.trim();
+      const eventType = url.searchParams.get("event_type")?.trim();
+      const result = url.searchParams.get("result")?.trim();
+      const from = url.searchParams.get("from");
+      const to = url.searchParams.get("to");
+
+      let filtered = mockEvents;
+      if (sub) filtered = filtered.filter((e) => e.sub === sub);
+      if (eventType) {
+        filtered = filtered.filter((e) => e.event_type === eventType);
+      }
+      if (result) filtered = filtered.filter((e) => e.result === result);
+      if (from) {
+        const fromNum = Number(from);
+        if (!Number.isNaN(fromNum)) {
+          filtered = filtered.filter((e) => e.created_at >= fromNum);
+        }
+      }
+      if (to) {
+        const toNum = Number(to);
+        if (!Number.isNaN(toNum)) {
+          filtered = filtered.filter((e) => e.created_at <= toNum);
+        }
+      }
+
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.statusCode = 200;
+      res.end(
+        JSON.stringify({
+          events: filtered,
+          limit: 50,
+          next_cursor: null,
+        }),
+      );
+    });
   },
 });
 
