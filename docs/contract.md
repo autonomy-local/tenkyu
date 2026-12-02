@@ -28,17 +28,18 @@ Tenkyu（Account基盤）と各サービス（engawa、Bunko 等）が Cloudflar
 #### 返り値（Response）
 
 検証に成功した場合（有効なセッション）、以下の項目を返します。
-**連絡先情報（メールアドレス等）は返り値に含めません。**
+**連絡先情報（メールアドレス等）は返り値に含めません。**（`name` は連絡先情報には含めません。）
 
-| 項目名 | 型 | 説明 |
-| --- | --- | --- |
-| `valid` | `boolean` | セッションが有効であるか（成功時は `true`） |
-| `sub` | `string` | 主体の ID（Mizucho の `principals.id`、OIDC の `sub` クレーム） |
-| `service` | `string` | セッションが紐づくサービス識別子 |
-| `amr` | `string` | 認証の手段（例: `'email_code'`, `'passkey'`, `'firebase'`） |
-| `auth_time` | `number` | 本人確認（認証）が成功した時刻（UNIX エポック秒） |
-| `expires_at` | `number` | セッションの絶対有効期限（UNIX エポック秒） |
-| `version` | `number` | 応答フォーマットの版（現在は `1`） |
+| 項目名 | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `valid` | `boolean` | 必須 | セッションが有効であるか（成功時は `true`） |
+| `sub` | `string` | 必須 | 主体の ID（Mizucho の `principals.id`、OIDC の `sub` クレーム） |
+| `name` | `string` | 任意 | 利用者が設定した表示名（OIDC の `name` クレーム）。未設定の場合は項目ごと省く |
+| `service` | `string` | 必須 | セッションが紐づくサービス識別子 |
+| `amr` | `string` | 必須 | 認証の手段（例: `'email_code'`, `'passkey'`, `'firebase'`） |
+| `auth_time` | `number` | 必須 | 本人確認（認証）が成功した時刻（UNIX エポック秒） |
+| `expires_at` | `number` | 必須 | セッションの絶対有効期限（UNIX エポック秒） |
+| `version` | `number` | 必須 | 応答フォーマットの版（現在は `1`） |
 
 ※ 検証に失敗した場合は、`valid: false` と後述の「失敗の種類」を含むエラー情報が返されます。
 

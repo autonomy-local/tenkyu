@@ -21,6 +21,7 @@ Tenkyu のデータベース（Cloudflare D1）のスキーマ定義です。
 | `0004_email_codes.sql` | `email_codes` | メール確認コードの一時保持（宛先とコードはハッシュ） |
 | `0005_principals.sql` | `local_principals`、`local_session_policies` | Mizucho なしで動かすときの、主体の台帳の簡単な中身 |
 | `0006_passkeys.sql` | `passkeys`、`passkey_challenges` | パスキーの公開鍵と、登録・ログインのチャレンジ |
+| `0007_principal_profiles.sql` | `principal_profiles` | 利用者が設定する主体の表示名（`name`） |
 
 ---
 
@@ -214,3 +215,22 @@ Mizucho なしで Tenkyu を動かすための、主体の台帳の簡単な中�
 - **主キー**: `PRIMARY KEY (challenge_hash)`
 - **インデックス**: `CREATE INDEX idx_passkey_challenges_expires_at ON passkey_challenges (expires_at);`  
   期限を過ぎたチャレンジの消去に使います。
+
+---
+
+### 8. `principal_profiles`（主体の表示名）
+
+利用者が設定する主体の表示名（OIDC の `name` クレームに対応）を置く表です。  
+表示名を設定していない主体には行がなく、セッション検証の応答でも `name` は省かれます。メールアドレスなどの連絡先情報は持ちません。
+
+#### 列一覧
+
+| 列名 | 型 | NULL | 初期値 | 意味・説明 |
+| --- | --- | --- | --- | --- |
+| `sub` | `TEXT` | 否 | なし | 主キー。主体の ID。OIDC の `sub` クレームに対応 |
+| `name` | `TEXT` | 否 | なし | 利用者が設定した表示名（OIDC の `name` クレームに対応） |
+| `updated_at` | `INTEGER` | 否 | なし | 最終更新時刻（UNIX エポック秒） |
+
+#### 制約
+
+- **主キー**: `PRIMARY KEY (sub)`

@@ -40,6 +40,8 @@ export type VerifySessionSuccess = {
   valid: true;
   /** 主体の ID（Mizucho の `principals.id`） */
   sub: string;
+  /** 利用者が設定した表示名（OIDC の `name` クレーム）。未設定のときは省かれる */
+  name?: string;
   service: string;
   amr: AuthMethod;
   /** 認証が成功した時刻（UNIX エポック秒） */

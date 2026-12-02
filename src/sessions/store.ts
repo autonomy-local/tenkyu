@@ -144,9 +144,14 @@ export class SessionStore {
       const idleFailure = await this.enforceIdleTimeout(row, now);
       if (idleFailure) return idleFailure;
     }
+    const profile = await this.db
+      .prepare("SELECT name FROM principal_profiles WHERE sub = ?")
+      .bind(row.sub)
+      .first<{ name: string }>();
     return {
       valid: true,
       sub: row.sub,
+      ...(profile ? { name: profile.name } : {}),
       service: row.service,
       amr: row.amr,
       auth_time: row.auth_time,

@@ -21,6 +21,7 @@ const createSession = (service = "fixture") =>
 
 beforeEach(async () => {
   await env.DB.prepare("DELETE FROM sessions").run();
+  await env.DB.prepare("DELETE FROM principal_profiles").run();
 });
 
 describe("Service Binding での検証とログアウト", () => {
@@ -51,6 +52,37 @@ describe("Service Binding での検証とログアウト", () => {
       reason: "revoked",
       version: CONTRACT_VERSION,
     });
+  });
+
+  it("表示名を持つ主体のセッションを検証したとき、応答に name が含まれる", async () => {
+    await env.DB.prepare(
+      "INSERT INTO principal_profiles (sub, name, updated_at) VALUES (?, ?, ?)",
+    )
+      .bind("p-binding", "山田 花子", 1_700_000_000)
+      .run();
+    const { token, expiresAt } = await createSession();
+
+    const res = await call("/check", token);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      valid: true,
+      sub: "p-binding",
+      name: "山田 花子",
+      service: "fixture",
+      amr: "email_code",
+      expires_at: expiresAt,
+      version: 1,
+    });
+  });
+
+  it("表示名を持たない主体のセッションを検証した場合は、name の項目が省かれ version は 1 のまま", async () => {
+    const { token } = await createSession();
+    const res = await call("/check", token);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.valid).toBe(true);
+    expect(body.version).toBe(1);
+    expect("name" in body).toBe(false);
   });
 
   it("検証の返り値に連絡先の項目がない", async () => {
