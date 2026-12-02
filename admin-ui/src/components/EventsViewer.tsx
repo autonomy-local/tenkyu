@@ -3,6 +3,7 @@ import * as styles from "../App.css";
 import {
   type DisplayEvent,
   EVENT_TYPE_OPTIONS,
+  type EventsFilter,
   fetchEvents,
   toDisplayEvent,
 } from "../api/events";
@@ -23,6 +24,7 @@ export const EventsViewer: Component<EventsViewerProps> = (props) => {
   const [result, setResult] = createSignal("");
   const [from, setFrom] = createSignal("");
   const [to, setTo] = createSignal("");
+  const [appliedFilter, setAppliedFilter] = createSignal<EventsFilter>({});
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [rows, setRows] = createSignal<DisplayEvent[]>([]);
@@ -31,17 +33,19 @@ export const EventsViewer: Component<EventsViewerProps> = (props) => {
   const loadEvents = async (cursor?: string) => {
     setLoading(true);
     setError(null);
-    const res = await fetchEvents(
-      {
-        sub: sub(),
-        eventType: eventType(),
-        result: result(),
-        from: from(),
-        to: to(),
-        cursor,
-      },
-      props.fetcher,
-    );
+    const filter: EventsFilter = cursor
+      ? { ...appliedFilter(), cursor }
+      : {
+          sub: sub(),
+          eventType: eventType(),
+          result: result(),
+          from: from(),
+          to: to(),
+        };
+    if (!cursor) {
+      setAppliedFilter(filter);
+    }
+    const res = await fetchEvents(filter, props.fetcher);
     setLoading(false);
     if (!res.ok) {
       setError(res.error);
@@ -119,7 +123,7 @@ export const EventsViewer: Component<EventsViewerProps> = (props) => {
           </label>
 
           <label class={styles.fieldGroup}>
-            <span class={styles.fieldLabel}>開始日時</span>
+            <span class={styles.fieldLabel}>開始日時（日本時間）</span>
             <input
               class={styles.filterInput}
               type="datetime-local"
@@ -129,7 +133,7 @@ export const EventsViewer: Component<EventsViewerProps> = (props) => {
           </label>
 
           <label class={styles.fieldGroup}>
-            <span class={styles.fieldLabel}>終了日時</span>
+            <span class={styles.fieldLabel}>終了日時（日本時間）</span>
             <input
               class={styles.filterInput}
               type="datetime-local"

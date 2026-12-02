@@ -53,12 +53,17 @@ export const EVENT_TYPE_OPTIONS = [
   { value: "session_timeout", label: "タイムアウト (session_timeout)" },
 ] as const;
 
-/** 日時入力文字列（datetime-local 等）を UNIX エポック秒に変換する。空文字は undefined */
+/**
+ * 日時入力文字列（datetime-local 等）を UNIX エポック秒に変換する。空文字は undefined。
+ * オフセットのない日時文字列は、一覧表示（formatTimestamp）に合わせて日本時間（+09:00）として扱う。
+ */
 export const toEpochSeconds = (raw: string | undefined): number | undefined => {
   const trimmed = raw?.trim();
   if (!trimmed) return undefined;
   if (/^-?\d+$/.test(trimmed)) return Number(trimmed);
-  const ms = Date.parse(trimmed);
+  const hasOffset = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(trimmed);
+  const normalized = hasOffset ? trimmed : `${trimmed}+09:00`;
+  const ms = Date.parse(normalized);
   if (Number.isNaN(ms)) return undefined;
   return Math.floor(ms / 1000);
 };

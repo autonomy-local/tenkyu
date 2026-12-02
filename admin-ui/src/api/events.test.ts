@@ -106,5 +106,7 @@ describe("admin-ui events API client", () => {
     expect(toEpochSeconds("")).toBeUndefined();
     expect(toEpochSeconds("1700000000")).toBe(1_700_000_000);
     expect(toEpochSeconds("2023-11-14T22:13:20Z")).toBe(1_700_000_000);
+    // オフセットのない datetime-local 文字列は日本時間（+09:00）として扱う
+    expect(toEpochSeconds("2023-11-15T07:13:20")).toBe(1_700_000_000);
   });
 });

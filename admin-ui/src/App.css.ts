@@ -259,7 +259,6 @@ export const select = style({
   backgroundColor: vars.color.surface,
   border: `1px solid ${vars.color.border}`,
   borderRadius: vars.borderRadius.sm,
-  outline: "none",
 });
 
 export const filterInput = style({
@@ -270,7 +269,6 @@ export const filterInput = style({
   backgroundColor: vars.color.surface,
   border: `1px solid ${vars.color.border}`,
   borderRadius: vars.borderRadius.sm,
-  outline: "none",
 });
 
 export const secondaryButton = style({

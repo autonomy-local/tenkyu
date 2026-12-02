@@ -1,4 +1,10 @@
-import { type Component, createSignal, Match, Switch } from "solid-js";
+import {
+  type Component,
+  createSignal,
+  Match,
+  onCleanup,
+  Switch,
+} from "solid-js";
 import * as styles from "./App.css";
 import { EventsViewer } from "./components/EventsViewer";
 import { PrincipalSearch } from "./components/PrincipalSearch";
@@ -13,6 +19,14 @@ const initialTab = (): Tab =>
 
 export const App: Component = () => {
   const [tab, setTab] = createSignal<Tab>(initialTab());
+
+  if (typeof window !== "undefined") {
+    const onHashChange = () => {
+      setTab(initialTab());
+    };
+    window.addEventListener("hashchange", onHashChange);
+    onCleanup(() => window.removeEventListener("hashchange", onHashChange));
+  }
 
   const selectTab = (next: Tab) => {
     setTab(next);
