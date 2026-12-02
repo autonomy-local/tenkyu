@@ -94,3 +94,41 @@ export const purgeExpired = async (
     sessions: sessions.meta.changes,
   };
 };
+
+export type DeletePrincipalResult = {
+  identities: number;
+  sessions: number;
+  passkeys: number;
+  emailCodes: number;
+  authEvents: number;
+};
+
+/**
+ * 退会のとき、主体のデータを消す（docs/data-retention.md の「退会のとき」、次-8c）。
+ * identities・sessions・passkeys・email_codes を物理削除し、
+ * auth_events は sub を NULL にして匿名化する。
+ */
+export const deletePrincipal = async (
+  db: D1Database,
+  sub: string,
+): Promise<DeletePrincipalResult> => {
+  const [emailCodes, identities, sessions, passkeys, authEvents] =
+    await db.batch([
+      db
+        .prepare(
+          "DELETE FROM email_codes WHERE destination_hash IN (SELECT provider_subject FROM identities WHERE sub = ? AND provider = 'email_code')",
+        )
+        .bind(sub),
+      db.prepare("DELETE FROM identities WHERE sub = ?").bind(sub),
+      db.prepare("DELETE FROM sessions WHERE sub = ?").bind(sub),
+      db.prepare("DELETE FROM passkeys WHERE sub = ?").bind(sub),
+      db.prepare("UPDATE auth_events SET sub = NULL WHERE sub = ?").bind(sub),
+    ]);
+  return {
+    identities: identities.meta.changes,
+    sessions: sessions.meta.changes,
+    passkeys: passkeys.meta.changes,
+    emailCodes: emailCodes.meta.changes,
+    authEvents: authEvents.meta.changes,
+  };
+};

@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import worker from "../src/index";
 import {
   DEFAULT_RETENTION,
+  deletePrincipal,
   purgeExpired,
   retentionFromEnv,
 } from "../src/retention";
@@ -43,6 +44,8 @@ beforeEach(async () => {
     env.DB.prepare("DELETE FROM auth_events"),
     env.DB.prepare("DELETE FROM email_codes"),
     env.DB.prepare("DELETE FROM sessions"),
+    env.DB.prepare("DELETE FROM identities"),
+    env.DB.prepare("DELETE FROM passkeys"),
   ]);
 });
 
@@ -149,5 +152,65 @@ describe("Cron Trigger", () => {
     await worker.scheduled(controller, env, ctx);
     await waitOnExecutionContext(ctx);
     expect(await ids("auth_events")).toEqual(["new"]);
+  });
+});
+
+describe("deletePrincipal", () => {
+  it("退会する主体の identities・sessions・passkeys・email_codes を物理削除し、auth_events の sub を NULL にする", async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO identities (id, sub, provider, provider_subject, created_at) VALUES ('id-1', 'p-1', 'email_code', 'mail-hash-1', ?)",
+      ).bind(NOW),
+      env.DB.prepare(
+        "INSERT INTO identities (id, sub, provider, provider_subject, created_at) VALUES ('id-2', 'p-1', 'passkey', 'cred-1', ?)",
+      ).bind(NOW),
+      env.DB.prepare(
+        "INSERT INTO identities (id, sub, provider, provider_subject, created_at) VALUES ('id-other', 'p-2', 'email_code', 'mail-hash-2', ?)",
+      ).bind(NOW),
+      env.DB.prepare(
+        "INSERT INTO email_codes (id, destination_hash, code_hash, expires_at, created_at) VALUES ('ec-1', 'mail-hash-1', 'c', ?, ?)",
+      ).bind(NOW + 600, NOW),
+      env.DB.prepare(
+        "INSERT INTO email_codes (id, destination_hash, code_hash, expires_at, created_at) VALUES ('ec-other', 'mail-hash-2', 'c', ?, ?)",
+      ).bind(NOW + 600, NOW),
+      session("s-1", NOW + DAY, null),
+      env.DB.prepare(
+        "INSERT INTO sessions (id, sub, service, amr, auth_time, created_at, last_active_at, expires_at) VALUES ('s-other', 'p-2', 'engawa', 'email_code', 1, 1, 1, ?)",
+      ).bind(NOW + DAY),
+      env.DB.prepare(
+        "INSERT INTO passkeys (id, sub, credential_id, public_key, sign_count, name, created_at) VALUES ('pk-1', 'p-1', 'cred-1', X'0102', 0, 'PC', ?)",
+      ).bind(NOW),
+      env.DB.prepare(
+        "INSERT INTO passkeys (id, sub, credential_id, public_key, sign_count, name, created_at) VALUES ('pk-other', 'p-2', 'cred-2', X'0102', 0, 'Phone', ?)",
+      ).bind(NOW),
+      env.DB.prepare(
+        "INSERT INTO auth_events (id, event_type, sub, service, result, created_at) VALUES ('ev-1', 'login', 'p-1', 'engawa', 'success', ?)",
+      ).bind(NOW),
+      env.DB.prepare(
+        "INSERT INTO auth_events (id, event_type, sub, service, result, created_at) VALUES ('ev-other', 'login', 'p-2', 'engawa', 'success', ?)",
+      ).bind(NOW),
+    ]);
+
+    const result = await deletePrincipal(env.DB, "p-1");
+    expect(result).toEqual({
+      identities: 2,
+      sessions: 1,
+      passkeys: 1,
+      emailCodes: 1,
+      authEvents: 1,
+    });
+
+    expect(await ids("identities")).toEqual(["id-other"]);
+    expect(await ids("email_codes")).toEqual(["ec-other"]);
+    expect(await ids("sessions")).toEqual(["s-other"]);
+    expect(await ids("passkeys")).toEqual(["pk-other"]);
+
+    const events = await env.DB.prepare(
+      "SELECT id, sub FROM auth_events ORDER BY id",
+    ).all<{ id: string; sub: string | null }>();
+    expect(events.results).toEqual([
+      { id: "ev-1", sub: null },
+      { id: "ev-other", sub: "p-2" },
+    ]);
   });
 });
