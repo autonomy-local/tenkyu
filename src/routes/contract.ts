@@ -2,11 +2,26 @@ import { Hono } from "hono";
 import {
   CONTRACT_VERSION,
   type LogoutResponse,
+  type RegisterIdentityFailureReason,
+  type RegisterIdentityResponse,
   type VerifySessionResponse,
 } from "../contract";
+import { recordEvent } from "../events/record";
+import {
+  parseAllowedServices,
+  registerEmailIdentity,
+} from "../identities/register";
 import { SessionStore } from "../sessions/store";
+import { hashDestination } from "../verifiers/email-code/issue";
 
-type ContractEnv = { Bindings: { DB: D1Database } };
+type ContractEnv = {
+  Bindings: {
+    DB: D1Database;
+    EMAIL_HASH_KEY?: string;
+    /** identity の事前登録を許すサービス識別子（カンマ区切り）。未設定は全拒否 */
+    IDENTITY_REGISTER_ALLOWED_SERVICES?: string;
+  };
+};
 
 /**
  * 各サービスが Service Binding で呼ぶ口（docs/contract.md の 1.1、1.2）。
@@ -52,4 +67,100 @@ contract.post("/logout", async (c) => {
     ? await new SessionStore(c.env.DB).logout(input.token, input.service)
     : { revoked: false, version: CONTRACT_VERSION };
   return c.json(result, 200, NO_STORE);
+});
+
+type ParsedRegisterRequest =
+  | { ok: true; email: string; principalId: string; service: string }
+  | { ok: false; service: string };
+
+const readRegisterRequest = async (
+  request: Request,
+): Promise<ParsedRegisterRequest> => {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return { ok: false, service: "unknown" };
+  }
+  if (typeof body !== "object" || body === null) {
+    return { ok: false, service: "unknown" };
+  }
+  const { email, principalId, service } = body as Record<string, unknown>;
+  const safeService =
+    typeof service === "string" && service.trim() !== ""
+      ? service.trim()
+      : "unknown";
+  if (
+    typeof email !== "string" ||
+    typeof principalId !== "string" ||
+    typeof service !== "string"
+  ) {
+    return { ok: false, service: safeService };
+  }
+  return { ok: true, email, principalId, service };
+};
+
+const REGISTER_FAILURE_STATUS: Record<
+  RegisterIdentityFailureReason,
+  400 | 403 | 409
+> = {
+  invalid_request: 400,
+  forbidden: 403,
+  already_linked: 409,
+  identity_disabled: 409,
+};
+
+/**
+ * 1.4 認証手段（identity）の登録（`POST /identities/register`、#214）。
+ * 他のサービスが Mizucho で作成した主体に、事前のメールアドレスを結び付ける。
+ */
+export const identityContract = new Hono<ContractEnv>();
+
+identityContract.post("/register", async (c) => {
+  const input = await readRegisterRequest(c.req.raw);
+  if (!input.ok) {
+    await recordEvent(c.env.DB, {
+      type: "admin_action",
+      service: input.service,
+      method: "email_code",
+      result: "failure",
+      occurredAt: Math.floor(Date.now() / 1000),
+    });
+    const body: RegisterIdentityResponse = {
+      ok: false,
+      reason: "invalid_request",
+      version: CONTRACT_VERSION,
+    };
+    return c.json(body, 400, NO_STORE);
+  }
+  const result = await registerEmailIdentity({
+    db: c.env.DB,
+    email: input.email,
+    principalId: input.principalId,
+    service: input.service,
+    allowedServices: parseAllowedServices(
+      c.env.IDENTITY_REGISTER_ALLOWED_SERVICES,
+    ),
+    hashEmail: (normalizedEmail) => {
+      if (!c.env.EMAIL_HASH_KEY) {
+        throw new Error("EMAIL_HASH_KEY が空です");
+      }
+      return hashDestination(normalizedEmail, c.env.EMAIL_HASH_KEY);
+    },
+  });
+  if (!result.ok) {
+    const body: RegisterIdentityResponse = {
+      ok: false,
+      reason: result.reason,
+      version: CONTRACT_VERSION,
+    };
+    return c.json(body, REGISTER_FAILURE_STATUS[result.reason], NO_STORE);
+  }
+  const body: RegisterIdentityResponse = {
+    ok: true,
+    principalId: result.principalId,
+    created: result.created,
+    version: CONTRACT_VERSION,
+  };
+  return c.json(body, 200, NO_STORE);
 });

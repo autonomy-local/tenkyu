@@ -7,7 +7,7 @@ import {
 } from "./admin/ui";
 import { purgeExpired, type RetentionEnv, retentionFromEnv } from "./retention";
 import { auth } from "./routes/auth";
-import { contract } from "./routes/contract";
+import { contract, identityContract } from "./routes/contract";
 
 type Bindings = AdminHostBindings &
   AdminUiBindings &
@@ -24,6 +24,9 @@ app.route("/auth", auth);
 
 // 各サービスが Service Binding で呼ぶ、検証とログアウトの口（src/routes/contract.ts、docs/contract.md）
 app.route("/sessions", contract);
+
+// 各サービスが Service Binding で呼ぶ、認証手段の事前登録の口（docs/contract.md の 1.4）
+app.route("/identities", identityContract);
 
 // 管理の口と管理画面は、管理用のホスト名の要求でだけ受け（src/admin/host.ts）、Access の JWT を確かめる（src/admin/ui.ts）
 app.use("/admin/*", adminHostOnly(), accessAuthFromEnv());

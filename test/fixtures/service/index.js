@@ -162,6 +162,22 @@ export default {
         headers: { "Content-Type": "application/json" },
       });
     }
+    if (request.method === "POST" && url.pathname === "/register-identity") {
+      // Tenkyu の identity 事前登録の口（docs/contract.md の 1.4）を Service Binding で呼ぶ
+      const body = await request.text();
+      const response = await env.TENKYU.fetch(
+        "https://tenkyu.internal/identities/register",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+        },
+      );
+      return new Response(await response.text(), {
+        status: response.status,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
     return new Response("Not Found", { status: 404 });
   },
 };
