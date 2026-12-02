@@ -1,4 +1,5 @@
 import { CSRF_FIELD_NAME } from "./csrf";
+import { passkeyLoginScript } from "./generated/passkey-login";
 import { classes } from "./generated/styles";
 import { Layout } from "./layout";
 
@@ -25,6 +26,14 @@ export const LoginPage = ({
 }: LoginPageProps) => (
   <Layout title="ログイン">
     <h1 class={classes.heading}>ログイン</h1>
+    <div
+      id="passkey-login"
+      data-return-to={returnTo ?? ""}
+      data-button-class={classes.button}
+      data-section-class={classes.passkeySection}
+      data-divider-class={classes.divider}
+      data-error-class={classes.alert}
+    />
     <p class={classes.lead}>
       メールアドレスを入れてください。確認のコードをお送りします。
     </p>
@@ -59,5 +68,9 @@ export const LoginPage = ({
         確認のコードを送る
       </button>
     </form>
+    <script
+      type="module"
+      dangerouslySetInnerHTML={{ __html: passkeyLoginScript }}
+    />
   </Layout>
 );

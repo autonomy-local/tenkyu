@@ -98,5 +98,36 @@ export const button = style({
       outline: `3px solid ${vars.color.focus}`,
       outlineOffset: "2px",
     },
+    "&:disabled": {
+      opacity: 0.65,
+      cursor: "wait",
+    },
   },
+});
+
+export const passkeySection = style({
+  marginBottom: vars.space.lg,
+});
+
+export const divider = style({
+  display: "flex",
+  alignItems: "center",
+  gap: vars.space.sm,
+  marginTop: vars.space.lg,
+  color: vars.color.textMuted,
+  fontSize: vars.fontSize.sm,
+  selectors: {
+    "&::before, &::after": {
+      content: '""',
+      flex: 1,
+      height: "1px",
+      backgroundColor: vars.color.border,
+    },
+  },
+});
+
+export const alert = style({
+  margin: `${vars.space.md} 0 0`,
+  color: vars.color.text,
+  fontSize: vars.fontSize.sm,
 });
