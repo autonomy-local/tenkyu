@@ -55,7 +55,7 @@ export type RegistrationOptionsInput = BaseOptions & {
   newChallenge?: () => string;
 };
 
-const fromBase64Url = (value: string): Uint8Array<ArrayBuffer> => {
+export const fromBase64Url = (value: string): Uint8Array<ArrayBuffer> => {
   const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
   const binary = atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="));
   return Uint8Array.from(binary, (char) => char.charCodeAt(0));
@@ -121,7 +121,9 @@ export type VerifyRegistrationResult =
   | { ok: false; reason: VerifyRegistrationFailure };
 
 /** clientDataJSON からチャレンジを取り出す。読めなければ null */
-const challengeOf = (response: RegistrationResponseJSON): string | null => {
+export const challengeOf = (response: {
+  response: { clientDataJSON: string };
+}): string | null => {
   try {
     const clientData: unknown = JSON.parse(
       new TextDecoder().decode(fromBase64Url(response.response.clientDataJSON)),
