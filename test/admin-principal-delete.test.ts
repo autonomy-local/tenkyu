@@ -161,6 +161,7 @@ describe("POST /admin/api/principals/:id/delete", () => {
       passkeys: 1,
       emailCodes: 1,
       authEvents: 1,
+      principalProfiles: 0,
     });
 
     // メールアドレスとパスキーが D1 に残らない
@@ -354,6 +355,7 @@ describe("POST /admin/api/principals/:id/delete", () => {
       passkeys: 0,
       emailCodes: 0,
       authEvents: 0,
+      principalProfiles: 0,
     });
 
     const { results } = await env.DB.prepare(

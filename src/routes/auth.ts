@@ -32,6 +32,7 @@ import {
   verifyFirebaseIdToken,
 } from "../verifiers/firebase/verify";
 import { passkeys } from "./passkeys";
+import { profile } from "./profile";
 
 type AuthEnv = {
   Bindings: MailEnv &
@@ -376,3 +377,6 @@ auth.post("/firebase", async (c) => {
 
 // ログイン済みの利用者向けのパスキー管理（一覧・名前の変更・削除）
 auth.route("/passkeys", passkeys);
+
+// ログイン済みの利用者向けの表示名の取得・設定・変更
+auth.route("/profile", profile);

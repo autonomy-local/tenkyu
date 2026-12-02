@@ -46,6 +46,7 @@ beforeEach(async () => {
     env.DB.prepare("DELETE FROM sessions"),
     env.DB.prepare("DELETE FROM identities"),
     env.DB.prepare("DELETE FROM passkeys"),
+    env.DB.prepare("DELETE FROM principal_profiles"),
   ]);
 });
 
@@ -156,7 +157,7 @@ describe("Cron Trigger", () => {
 });
 
 describe("deletePrincipal", () => {
-  it("退会する主体の identities・sessions・passkeys・email_codes を物理削除し、auth_events の sub を NULL にする", async () => {
+  it("退会する主体の identities・sessions・passkeys・email_codes・principal_profiles を物理削除し、auth_events の sub を NULL にする", async () => {
     await env.DB.batch([
       env.DB.prepare(
         "INSERT INTO identities (id, sub, provider, provider_subject, created_at) VALUES ('id-1', 'p-1', 'email_code', 'mail-hash-1', ?)",
@@ -189,6 +190,12 @@ describe("deletePrincipal", () => {
       env.DB.prepare(
         "INSERT INTO auth_events (id, event_type, sub, service, result, created_at) VALUES ('ev-other', 'login', 'p-2', 'engawa', 'success', ?)",
       ).bind(NOW),
+      env.DB.prepare(
+        "INSERT INTO principal_profiles (sub, name, updated_at) VALUES ('p-1', '山田太郎', ?)",
+      ).bind(NOW),
+      env.DB.prepare(
+        "INSERT INTO principal_profiles (sub, name, updated_at) VALUES ('p-2', '佐藤花子', ?)",
+      ).bind(NOW),
     ]);
 
     const result = await deletePrincipal(env.DB, "p-1");
@@ -198,12 +205,18 @@ describe("deletePrincipal", () => {
       passkeys: 1,
       emailCodes: 1,
       authEvents: 1,
+      principalProfiles: 1,
     });
 
     expect(await ids("identities")).toEqual(["id-other"]);
     expect(await ids("email_codes")).toEqual(["ec-other"]);
     expect(await ids("sessions")).toEqual(["s-other"]);
     expect(await ids("passkeys")).toEqual(["pk-other"]);
+
+    const profiles = await env.DB.prepare(
+      "SELECT sub, name FROM principal_profiles ORDER BY sub",
+    ).all<{ sub: string; name: string }>();
+    expect(profiles.results).toEqual([{ sub: "p-2", name: "佐藤花子" }]);
 
     const events = await env.DB.prepare(
       "SELECT id, sub FROM auth_events ORDER BY id",
