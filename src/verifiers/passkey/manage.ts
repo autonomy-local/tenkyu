@@ -96,6 +96,7 @@ export const deletePasskey = async (
     return { ok: false, reason: "not_found" };
   }
 
+  // 削除と成功イベントの記録を同じ D1 batch（トランザクション）で確定し、片方だけの反映を防ぐ
   await input.db.batch([
     input.db
       .prepare("DELETE FROM passkeys WHERE id = ? AND sub = ?")
@@ -105,15 +106,19 @@ export const deletePasskey = async (
         "DELETE FROM identities WHERE sub = ? AND provider = ? AND provider_subject = ?",
       )
       .bind(input.principalId, PASSKEY_PROVIDER, row.credential_id),
+    input.db
+      .prepare(
+        "INSERT INTO auth_events (id, event_type, sub, service, amr, result, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .bind(
+        crypto.randomUUID(),
+        "session_revoke",
+        input.principalId,
+        input.service,
+        PASSKEY_PROVIDER,
+        "success",
+        now,
+      ),
   ]);
-
-  await recordEvent(input.db, {
-    type: "session_revoke",
-    principalId: input.principalId,
-    service: input.service,
-    method: PASSKEY_PROVIDER,
-    result: "success",
-    occurredAt: now,
-  });
   return { ok: true };
 };

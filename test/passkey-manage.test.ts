@@ -186,6 +186,40 @@ describe("passkey management (list / rename / delete)", () => {
     ]);
   });
 
+  it("削除時の auth_events 記録に失敗したときはパスキーと identities の削除もロールバックされる", async () => {
+    const auth1 = await createFakeAuthenticator();
+    const reg1 = await registerPasskey(auth1, { name: "ロールバック確認" });
+
+    await env.DB.prepare(
+      "CREATE TRIGGER fail_auth_events_insert BEFORE INSERT ON auth_events BEGIN SELECT RAISE(ABORT, 'simulated failure'); END",
+    ).run();
+    try {
+      await expect(
+        deletePasskey({
+          db: env.DB,
+          principalId: principalA,
+          passkeyId: reg1.passkeyId,
+          service,
+          now: () => now,
+        }),
+      ).rejects.toThrow();
+    } finally {
+      await env.DB.prepare(
+        "DROP TRIGGER IF EXISTS fail_auth_events_insert",
+      ).run();
+    }
+
+    const remaining = await listPasskeys({
+      db: env.DB,
+      principalId: principalA,
+    });
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]?.id).toBe(reg1.passkeyId);
+
+    const okLogin = await loginWithPasskey(auth1);
+    expect(okLogin.ok).toBe(true);
+  });
+
   it("登録に service を渡すと、成功・失敗が auth_events に記録される", async () => {
     const auth1 = await createFakeAuthenticator();
     await registerPasskey(auth1, { name: "PC", service });
