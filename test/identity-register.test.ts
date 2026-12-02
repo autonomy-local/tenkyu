@@ -265,8 +265,15 @@ describe("POST /identities/register (Service Binding)", () => {
     expect(regRes.status).toBe(200);
 
     // 呼び出し元の案内どおり、?email= と ?return_to= 付きで /auth/login を開く
+    // 事前に Mizucho（および D1 検証用の local_principals）に主体が存在する状態を模擬する
     const mail = new MemoryMailSender();
     const ledger = new FakePrincipalLedger();
+    ledger.principals.push({ principal_id: PRINCIPAL_ID, status: "active" });
+    await env.DB.prepare(
+      "INSERT INTO local_principals (id, status, created_at) VALUES (?, 'active', ?)",
+    )
+      .bind(PRINCIPAL_ID, Math.floor(Date.now() / 1000))
+      .run();
     const app = new Hono<{
       Bindings: typeof env & { EMAIL_HASH_KEY: string };
       Variables: { mail: MemoryMailSender; ledger: FakePrincipalLedger };
@@ -359,6 +366,6 @@ describe("POST /identities/register (Service Binding)", () => {
       amr: EMAIL_CODE_PROVIDER,
     });
     // 事前登録済みのため、台帳で新しい主体は作られていない
-    expect(ledger.principals).toHaveLength(0);
+    expect(ledger.principals).toHaveLength(1);
   });
 });
