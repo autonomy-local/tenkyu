@@ -13,6 +13,7 @@ Tenkyu（Account基盤）と各サービス（engawa、Bunko 等）が Cloudflar
 1. セッションの検証
 2. ログアウト
 3. `/auth/*` の転送の扱い
+4. 認証手段（identity）の登録
 
 ### 1.1. セッションの検証
 
@@ -85,6 +86,47 @@ Tenkyu（Account基盤）と各サービス（engawa、Bunko 等）が Cloudflar
 | 項目名 | 型 | 説明 |
 | --- | --- | --- |
 | `response` | `Response` | Tenkyu が生成した HTTP レスポンス（HTML、リダイレクト、Set-Cookie、または JSON） |
+
+---
+
+### 1.4. 認証手段（identity）の登録
+
+他のサービスが Mizucho で作成した主体（`principalId`）に対して、事前にメールアドレスの認証手段（`provider = 'email_code'`）を結び付けます（`POST /identities/register`）。
+登録を許可するサービス識別子は Tenkyu 側の設定（`IDENTITY_REGISTER_ALLOWED_SERVICES`）で限定し、未設定の場合はすべての要求を拒みます。
+
+#### 要求（Request）
+
+| 項目名 | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `email` | `string` | 必須 | 結び付けるメールアドレス（Tenkyu 内で正規化・ハッシュ化して保持） |
+| `principalId` | `string` | 必須 | 結び付ける主体の ID（Mizucho の `principals.id`） |
+| `service` | `string` | 必須 | 登録を要求するサービス識別子（許可リストに含まれる値のみ受付） |
+
+#### 返り値（Response）
+
+成功時（HTTP 200）：
+
+| 項目名 | 型 | 説明 |
+| --- | --- | --- |
+| `ok` | `boolean` | 成功時は `true` |
+| `principalId` | `string` | 結び付けた主体の ID |
+| `created` | `boolean` | 新しく登録した場合は `true`。同じ `principalId` に既に有効な結び付けがあり冪等に返した場合は `false` |
+| `version` | `number` | 応答フォーマットの版（現在は `1`） |
+
+失敗時：
+
+| 項目名 | 型 | 説明 |
+| --- | --- | --- |
+| `ok` | `boolean` | 失敗時は `false` |
+| `reason` | `string` | 失敗の種類（下の表） |
+| `version` | `number` | 応答フォーマットの版（現在は `1`） |
+
+| 失敗の種類（`reason`） | HTTP ステータス | 意味 |
+| --- | --- | --- |
+| `invalid_request` | `400` | 必須項目が欠けている、またはメールアドレスの形式が不正 |
+| `forbidden` | `403` | 登録を許可されていないサービスからの要求 |
+| `already_linked` | `409` | 同じメールアドレスが別の `principalId` に既に結び付いている |
+| `identity_disabled` | `409` | 同じメールアドレスの認証手段が無効化されている |
 
 ---
 

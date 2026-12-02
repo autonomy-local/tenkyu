@@ -85,3 +85,41 @@ export type AuthForwardResponse = {
   /** Tenkyu が作った HTTP の応答（HTML、リダイレクト、Set-Cookie、JSON） */
   response: Response;
 };
+
+// ── 1.4 認証手段（identity）の登録 ──────────────────────
+
+export type RegisterIdentityRequest = {
+  /** 登録するメールアドレス */
+  email: string;
+  /** 結び付ける主体の ID（Mizucho の `principals.id`） */
+  principalId: string;
+  /** 問い合わせ元のサービスの識別子（例：`bunko`） */
+  service: string;
+};
+
+export const REGISTER_IDENTITY_FAILURE_REASONS = [
+  "invalid_request",
+  "forbidden",
+  "already_linked",
+  "identity_disabled",
+] as const;
+export type RegisterIdentityFailureReason =
+  (typeof REGISTER_IDENTITY_FAILURE_REASONS)[number];
+
+export type RegisterIdentitySuccess = {
+  ok: true;
+  principalId: string;
+  /** 新しく行を作ったら true、同じ principalId に既に結び付いていて冪等に返したら false */
+  created: boolean;
+  version: ContractVersion;
+};
+
+export type RegisterIdentityFailure = {
+  ok: false;
+  reason: RegisterIdentityFailureReason;
+  version: ContractVersion;
+};
+
+export type RegisterIdentityResponse =
+  | RegisterIdentitySuccess
+  | RegisterIdentityFailure;

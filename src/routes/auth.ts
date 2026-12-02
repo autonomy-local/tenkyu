@@ -85,13 +85,18 @@ const requireFirebaseProjectId = (projectId: string | undefined): string => {
 const defaultFirebaseKeys = new FirebaseKeys();
 const NO_STORE = { "Cache-Control": "no-store" };
 
-// メールアドレスの入力の画面。`?return_to=` の戻り先は、検証してから隠し項目に入れて引き継ぐ
+// メールアドレスの入力の画面。`?return_to=` の戻り先は、検証してから隠し項目に入れて引き継ぐ。`?email=` があれば初期値に入れる
 auth.get("/login", async (c) => {
   const csrfToken = issueCsrfToken(c);
   const returnTo = sanitizeReturnTo(c.req.query(RETURN_TO_FIELD_NAME));
+  const rawEmail = c.req.query("email")?.trim() ?? "";
+  const email =
+    rawEmail !== "" && rawEmail.length <= EMAIL_MAX_LENGTH
+      ? rawEmail
+      : undefined;
   // CSRF のトークンを入れた画面なので、途中のキャッシュに残さない
   c.header("Cache-Control", "no-store");
-  return c.html(await renderPage(LoginPage({ csrfToken, returnTo })));
+  return c.html(await renderPage(LoginPage({ csrfToken, email, returnTo })));
 });
 
 // メールアドレスを受け、確認コードを発行して、コードの入力の画面に送る
