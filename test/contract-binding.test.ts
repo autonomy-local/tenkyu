@@ -22,6 +22,12 @@ const createSession = (service = "fixture") =>
 beforeEach(async () => {
   await env.DB.prepare("DELETE FROM sessions").run();
   await env.DB.prepare("DELETE FROM principal_profiles").run();
+  await env.DB.prepare("DELETE FROM local_principals").run();
+  await env.DB.prepare(
+    "INSERT INTO local_principals (id, status, created_at) VALUES (?, 'active', ?)",
+  )
+    .bind("p-binding", Math.floor(Date.now() / 1000))
+    .run();
 });
 
 describe("Service Binding での検証とログアウト", () => {

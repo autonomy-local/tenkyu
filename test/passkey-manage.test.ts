@@ -104,6 +104,14 @@ beforeEach(async () => {
   await env.DB.prepare("DELETE FROM identities").run();
   await env.DB.prepare("DELETE FROM sessions").run();
   await env.DB.prepare("DELETE FROM auth_events").run();
+  await env.DB.prepare("DELETE FROM local_principals").run();
+  for (const sub of [principalA, principalB]) {
+    await env.DB.prepare(
+      "INSERT INTO local_principals (id, status, created_at) VALUES (?, 'active', ?)",
+    )
+      .bind(sub, now)
+      .run();
+  }
 });
 
 describe("passkey management (list / rename / delete)", () => {

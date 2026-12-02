@@ -119,9 +119,19 @@ const countRows = async (table: string) =>
 
 beforeEach(async () => {
   currentKeys = defaultKeys;
-  for (const table of ["identities", "sessions", "auth_events"]) {
+  for (const table of [
+    "identities",
+    "sessions",
+    "auth_events",
+    "local_principals",
+  ]) {
     await env.DB.prepare(`DELETE FROM ${table}`).run();
   }
+  await env.DB.prepare(
+    "INSERT INTO local_principals (id, status, created_at) VALUES (?, 'active', ?)",
+  )
+    .bind(PRINCIPAL_ID, Math.floor(Date.now() / 1000))
+    .run();
 });
 
 describe("POST /auth/firebase", () => {
