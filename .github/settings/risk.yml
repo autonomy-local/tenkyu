@@ -25,7 +25,7 @@ areas:
   - id: authn
     tier: critical
     reason: 認証と認可。誤ると、他人のデータが見える・操作できる
-    paths: ["**/auth/**", "**/authn/**", "**/authz/**", "**/session/**", "**/*session*", "**/*verifier*", "**/*passkey*", "**/*otp*", "**/*permission*", "**/*role*"]
+    paths: ["**/auth/**", "**/authn/**", "**/authz/**", "**/session/**", "**/*session*", "**/*verifier*", "**/*otp*", "**/*permission*", "**/*role*"]
     tour: .tours/authn.tour
   - id: data-schema
     tier: critical

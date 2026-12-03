@@ -20,7 +20,7 @@ Tenkyu のデータベース（Cloudflare D1）のスキーマ定義です。
 | `0003_auth_events.sql` | `auth_events` | 認証の監査記録（入力値は持たない） |
 | `0004_email_codes.sql` | `email_codes` | メール確認コードの一時保持（宛先とコードはハッシュ） |
 | `0005_principals.sql` | `local_principals`、`local_session_policies` | Mizucho なしで動かすときの、主体の台帳の簡単な中身 |
-| `0006_passkeys.sql` | `passkeys`、`passkey_challenges` | パスキーの公開鍵と、登録・ログインのチャレンジ |
+| `0006` / `0008` | （廃止・削除済み） | 旧認証手段のテーブルを作成し、`0008` で削除（#272） |
 | `0007_principal_profiles.sql` | `principal_profiles` | 利用者が設定する主体の表示名（`name`） |
 
 ---
@@ -30,7 +30,7 @@ Tenkyu のデータベース（Cloudflare D1）のスキーマ定義です。
 ### 1. `identities`（認証手段）
 
 主体（利用者）に紐づく認証手段を管理する表です。  
-1つの主体 ID（`sub`）に対して、パスキー、メール確認コード、外部認証（Firebase 等）などの複数の認証手段が紐づきます。
+1つの主体 ID（`sub`）に対して、メール確認コード、外部認証（Firebase 等）などの複数の認証手段が紐づきます。
 
 #### 列一覧
 
@@ -38,7 +38,7 @@ Tenkyu のデータベース（Cloudflare D1）のスキーマ定義です。
 | --- | --- | --- | --- | --- |
 | `id` | `TEXT` | 否 | なし | 主キー。認証手段レコードの一意識別子（ULID または UUIDv4） |
 | `sub` | `TEXT` | 否 | なし | 主体の ID。Mizucho の `principals.id`。OIDC の `sub` クレームに対応 |
-| `provider` | `TEXT` | 否 | なし | 認証手段の種類（例: `'email_code'`, `'passkey'`, `'firebase'`） |
+| `provider` | `TEXT` | 否 | なし | 認証手段の種類（例: `'email_code'`, `'firebase'`） |
 | `provider_subject` | `TEXT` | 否 | なし | プロバイダごとの識別子（例: Firebase の uid、クレデンシャル ID 等） |
 | `created_at` | `INTEGER` | 否 | なし | レコード作成時刻（UNIX エポック秒） |
 | `disabled_at` | `INTEGER` | 可 | `NULL` | 無効化の時刻（UNIX エポック秒）。有効な場合は `NULL` |
@@ -62,7 +62,7 @@ Tenkyu のデータベース（Cloudflare D1）のスキーマ定義です。
 | `id` | `TEXT` | 否 | なし | 主キー。セッション識別子（クライアントに発行するセッショントークンの暗号学的ハッシュ値を保存・照合し、平文のトークンは保持しない） |
 | `sub` | `TEXT` | 否 | なし | 主体の ID。OIDC の `sub` クレームに対応 |
 | `service` | `TEXT` | 否 | なし | 接続先サービス識別子（例: `'engawa'`, `'bunko'`。OIDC の `aud` / `client_id` に対応） |
-| `amr` | `TEXT` | 否 | なし | 認証手段。OIDC の `amr`（Authentication Methods References）に対応（例: `'email_code'`, `'passkey'`, `'firebase'`） |
+| `amr` | `TEXT` | 否 | なし | 認証手段。OIDC の `amr`（Authentication Methods References）に対応（例: `'email_code'`, `'firebase'`） |
 | `auth_time` | `INTEGER` | 否 | なし | 本人確認（認証）が成功した時刻（UNIX エポック秒。OIDC の `auth_time` クレームに対応） |
 | `created_at` | `INTEGER` | 否 | なし | セッション作成時刻（UNIX エポック秒） |
 | `last_active_at` | `INTEGER` | 否 | なし | 最終操作時刻（UNIX エポック秒。無操作による自動ログアウト判定に使用） |
@@ -94,7 +94,7 @@ Tenkyu のデータベース（Cloudflare D1）のスキーマ定義です。
 | `event_type` | `TEXT` | 否 | なし | イベントの種類（例: `'login'`, `'logout'`, `'token_refresh'`, `'session_revoked'`） |
 | `sub` | `TEXT` | 可 | `NULL` | 主体の ID（任意。ログイン失敗時や主体特定前の試行時は `NULL`。特定できた場合は `sub` を設定） |
 | `service` | `TEXT` | 否 | なし | 対象サービス識別子（例: `'engawa'`, `'bunko'`） |
-| `amr` | `TEXT` | 可 | `NULL` | 試行した認証手段。OIDC の `amr` に対応（例: `'email_code'`, `'passkey'`, `'firebase'`。不明な場合は `NULL`） |
+| `amr` | `TEXT` | 可 | `NULL` | 試行した認証手段。OIDC の `amr` に対応（例: `'email_code'`, `'firebase'`。不明な場合は `NULL`） |
 | `result` | `TEXT` | 否 | なし | 結果（`'success'` または `'failure'`） |
 | `created_at` | `INTEGER` | 否 | なし | イベント発生時刻（UNIX エポック秒） |
 
@@ -167,58 +167,7 @@ Mizucho なしで Tenkyu を動かすための、主体の台帳の簡単な中�
 
 ---
 
-### 6. `passkeys`（パスキー）
-
-主体が登録したパスキー（WebAuthn の資格情報）の公開鍵を置く表です。
-1つの主体に、端末ごとに複数のパスキーを登録できます。秘密鍵と署名のデータは持ちません。
-
-#### 列一覧
-
-| 列名 | 型 | NULL | 初期値 | 意味・説明 |
-| --- | --- | --- | --- | --- |
-| `id` | `TEXT` | 否 | なし | 主キー。行の一意識別子（UUIDv4） |
-| `sub` | `TEXT` | 否 | なし | 主体の ID。OIDC の `sub` クレームに対応 |
-| `credential_id` | `TEXT` | 否 | なし | 資格情報の ID（WebAuthn の credential ID、base64url） |
-| `public_key` | `BLOB` | 否 | なし | 公開鍵（COSE の形のバイト列） |
-| `sign_count` | `INTEGER` | 否 | `0` | 署名の回数。複製された認証器を見分けるために、ログインのたびに比べて更新する |
-| `name` | `TEXT` | 否 | なし | 利用者が付けた名前（例: 「仕事の PC」）。管理の画面で見分けるため |
-| `created_at` | `INTEGER` | 否 | なし | 登録の時刻（UNIX エポック秒） |
-| `last_used_at` | `INTEGER` | 可 | `NULL` | 最後にログインに使った時刻（UNIX エポック秒）。まだ使っていなければ `NULL` |
-
-#### 制約
-
-- **主キー**: `PRIMARY KEY (id)`
-- **一意制約**: `UNIQUE (credential_id)`。同じ資格情報を二重に登録させない
-- **インデックス**: `CREATE INDEX idx_passkeys_sub ON passkeys (sub);`  
-  主体のパスキーの一覧（管理の画面）に使います。
-
----
-
-### 7. `passkey_challenges`（パスキーのチャレンジ）
-
-パスキーの登録とログインで発行するチャレンジを、一度だけ使えるように置く表です。
-
-#### ハッシュ保持の原則
-
-- チャレンジの値は平文で持たず、ハッシュ（`challenge_hash`）で持ちます。確かめるときは、届いた値のハッシュで行を引きます。
-
-#### 列一覧
-
-| 列名 | 型 | NULL | 初期値 | 意味・説明 |
-| --- | --- | --- | --- | --- |
-| `challenge_hash` | `TEXT` | 否 | なし | 主キー。チャレンジの値のハッシュ |
-| `expires_at` | `INTEGER` | 否 | なし | 有効期限の時刻（UNIX エポック秒） |
-| `consumed_at` | `INTEGER` | 可 | `NULL` | 使用済みの時刻（UNIX エポック秒。未使用時は `NULL`） |
-
-#### 制約
-
-- **主キー**: `PRIMARY KEY (challenge_hash)`
-- **インデックス**: `CREATE INDEX idx_passkey_challenges_expires_at ON passkey_challenges (expires_at);`  
-  期限を過ぎたチャレンジの消去に使います。
-
----
-
-### 8. `principal_profiles`（主体の表示名）
+### 6. `principal_profiles`（主体の表示名）
 
 利用者が設定する主体の表示名（OIDC の `name` クレームに対応）を置く表です。  
 表示名を設定していない主体には行がなく、セッション検証の応答でも `name` は省かれます。メールアドレスなどの連絡先情報は持ちません。

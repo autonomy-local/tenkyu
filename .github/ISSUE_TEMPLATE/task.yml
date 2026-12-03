@@ -62,7 +62,7 @@ body:
       description: この Issue では扱わないこと。範囲を広げそうなものを先に書いておきます。別の Issue にする場合はリンクします
       placeholder: |
         - メールの送信の仕組み（#12 で扱う）
-        - パスキー
+        - 対面での回復機能
     validations:
       required: true
 

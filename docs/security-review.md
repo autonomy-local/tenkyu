@@ -38,18 +38,7 @@
 
 ---
 
-## 4. パスキー
-
-| 項目 | 見る場所 | 結果 | Issue |
-| --- | --- | --- | --- |
-| WebAuthn の登録および認証時に、Origin、RP ID、および Challenge が暗号学的に厳格に検証されていること | `src/auth/passkey.ts`<br>`test/passkey.test.ts` | | |
-| 認証・登録の Challenge が暗号学的に安全に生成され、ワンタイムかつ有効期限付きで検証されていること（リプレイ攻撃の防止） | `src/auth/passkey.ts`<br>`test/passkey.test.ts` | | |
-| パスキーの公開鍵およびクレデンシャル情報が主体（`sub`）に紐づいて `identities` に安全に管理・保存されていること | `migrations/0001_identities.sql`<br>`src/auth/passkey.ts`<br>`test/passkey.test.ts` | | |
-| ユーザー検証（User Verification: 生体認証やPIN）の要求方針が意図どおりに適用されていること | `src/auth/passkey.ts`<br>`test/passkey.test.ts` | | |
-
----
-
-## 5. Access
+## 4. Access
 
 | 項目 | 見る場所 | 結果 | Issue |
 | --- | --- | --- | --- |
