@@ -104,6 +104,8 @@ D1 には `protect` を付けています。消すときは `index.ts` の `prot
 
 ### 配備
 
+- 本番設定（`wrangler.toml`）では `FIREBASE_ENABLED = "false"` とし、Firebase でのログインはリリースの時点で停止します（ADR 0008・#268）。
+
 ### 運営者を足す・外す
 
 管理用の口や運用者向けのエンドポイントは、Cloudflare Access によって保護されています。
