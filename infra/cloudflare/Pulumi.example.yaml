@@ -28,5 +28,14 @@ config:
   tenkyu-cloudflare:mailFrom: ""
   # Mizucho Worker への Service Binding 名（principalsBackend=mizucho のときに指定）
   tenkyu-cloudflare:ledgerServiceName: ""
+  # 管理画面・管理 API 用のホスト名（例：admin.auth.example.org）
+  tenkyu-cloudflare:adminHost: ""
+  # 管理用ホスト名が属する Cloudflare ゾーン ID・ゾーン名
+  tenkyu-cloudflare:adminZoneId: ""
+  tenkyu-cloudflare:adminZoneName: ""
+  # Cloudflare Access のチームドメイン（例：https://your-team.cloudflareaccess.com）
+  tenkyu-cloudflare:accessTeamDomain: ""
+  # 許可する運営者のメールアドレス一覧（空配列のままにし、Pulumi.<スタック名>.yaml にだけ設定する）
+  tenkyu-cloudflare:adminOperators: []
   # 障害通知の宛先メールアドレス（空のままにし、Pulumi.<スタック名>.yaml にだけ設定する）
   tenkyu-cloudflare:alertEmail: ""
