@@ -36,11 +36,11 @@ fork した人が同じ構成を自分の Cloudflare アカウントに立てら
 
 ### Pulumi の準備
 
-配備先の構成は `infra/cloudflare/`（Pulumi、TypeScript）にあります。今は D1 のデータベースを1つ作るだけです。Worker の設定、Service Bindings、秘密の値は今後の Issue（今-6c）で足します。
+配備先の構成は `infra/cloudflare/`（Pulumi、TypeScript）にあります。D1 データベース、Worker の設定（`tenkyu`、`workers.dev` とプレビュー URL の無効化、Cron Trigger `30 18 * * *`）、Service Bindings（`DB`、`LEDGER`）、環境変数・秘密の値を管理します（Cloudflare Access は #81 で足します）。
 
 1. 開発シェルに入る：`nix develop .#cloud`（Pulumi の CLI が入り、状態の置き場所 `PULUMI_BACKEND_URL` がリポジトリの `.pulumi-state/` になる。[environment.md](environment.md)）
 2. 状態の暗号化の合言葉を決めて入れる：`export PULUMI_CONFIG_PASSPHRASE=...`（`.envrc.local` に置く。リポジトリに入れない）
-3. Cloudflare の API トークンを作って入れる：`export CLOUDFLARE_API_TOKEN=...`。権限は対象のアカウントの「D1：編集」だけに絞る（Worker などの権限は今-6c で足す）
+3. Cloudflare の API トークンを作って入れる：`export CLOUDFLARE_API_TOKEN=...`。権限は「D1：編集」および「Workers スクリプト：編集」に絞る
 4. スタックを作る：
    ```sh
    cd infra/cloudflare
@@ -48,20 +48,47 @@ fork した人が同じ構成を自分の Cloudflare アカウントに立てら
    pulumi stack init dev                    # 写した後に作る（暗号化の salt が同じファイルに足される）
    pulumi config set accountId <アカウントの ID> --stack dev
    ```
-   設定の項目：
+   主な設定項目（`Pulumi.example.yaml` 参照）：
 
    | 設定 | 中身 | 既定 |
    | --- | --- | --- |
    | `accountId` | Cloudflare のアカウントの ID（必須） | なし |
    | `databaseName` | D1 の名前。`wrangler.toml` の `database_name` と合わせる | `tenkyu-db` |
    | `primaryLocationHint` | D1 を置く地域の希望（ADR 0017：アジア太平洋） | `apac` |
+   | `workerName` | Worker のスクリプト名（`wrangler.toml` の `name` と合わせる） | `tenkyu` |
+   | `principalsBackend` | 主体の台帳の実装（`d1` または `mizucho`） | `d1` |
+   | `firebaseEnabled` | Firebase ログインの有効/無効（ADR 0008・#268 により本番は `"false"`） | `"false"` |
+   | `mailer` | メール送信の実装（`resend` または `memory`） | `resend` |
+   | `mailFrom` | 確認コードメールの差出人 | なし |
+   | `ledgerServiceName` | Mizucho Worker への Service Binding 名（`LEDGER`） | なし |
 
-5. 差分を見る：リポジトリの根で `just infra-preview cloudflare dev`。`cloudflare:index:D1Database tenkyu-db create` が出ることを確かめる
-6. 作る：`just infra-up cloudflare dev`。出力の `d1DatabaseId` を `wrangler.toml` の `database_id` に入れ、マイグレーションは wrangler で当てる（`wrangler d1 migrations apply tenkyu-db --remote`）
+5. 秘密の値を暗号化して設定する（下の「秘密の値」の手順に従い `pulumi config set --secret` で入れる）
+6. 差分を見る：リポジトリの根で `just infra-preview cloudflare dev`。`D1Database` と `WorkersScript` などの差分が出ることを確かめる
+7. 作る：`just infra-up cloudflare dev`。出力の `d1DatabaseId` を `wrangler.toml` の `database_id` に入れ、マイグレーションは wrangler で当てる（`wrangler d1 migrations apply tenkyu-db --remote`）
+8. 呼ぶ側のサービス（`engawa`、`bunko` 等）では、出力された `workerScriptName`（既定 `tenkyu`）に対して Service Binding（例：`binding = "AUTH"`, `service = "tenkyu"`）を設定する
 
-D1 には `protect` を付けています。消すときは `index.ts` の `protect` を外してから `pulumi destroy` します。型の検査は `just infra-typecheck` です。
+D1 には `protect` を付けています。消すときは `index.ts` の `protect` を外してから `pulumi destroy` します。Worker の本体コードは `wrangler deploy` で配備するため、`WorkersScript` の `content` は `ignoreChanges` にしています。型の検査は `just infra-typecheck` です。
 
 ### 秘密の値
+
+秘密の値は平文でリポジトリに置かず、Pulumi の `config set --secret`（暗号化してスタック設定に保存）または `wrangler secret put` で投入します。`infra/cloudflare/index.ts` は `config.getSecret(...)` から読み込み、Worker の `secret_text` バインディングとして設定します。
+
+| Worker バインディング名 | Pulumi 設定キー | 中身・使い道 |
+| --- | --- | --- |
+| `EMAIL_HASH_KEY` | `emailHashKey` | メールアドレス・確認コードの HMAC-SHA-256 用鍵 |
+| `PAIRWISE_KEY` | `pairwiseKey` | 外部連携向けペアワイズ `sub` 生成用の鍵 |
+| `RESEND_API_KEY` | `resendApiKey` | Resend の API キー（送信専用） |
+| `SIGNING_KEY_JWK` | `signingKeyJwk` | 署名の鍵（今の版の JWK） |
+| `SIGNING_KEY_JWK_PREVIOUS` | `signingKeyJwkPrevious` | 前の版の鍵（鍵入れ替え時の検証用。任意） |
+
+設定コマンドの例：
+
+```sh
+cd infra/cloudflare
+pulumi config set --secret emailHashKey "<ランダムな鍵>" --stack dev
+pulumi config set --secret pairwiseKey "<ランダムな鍵>" --stack dev
+pulumi config set --secret resendApiKey "<Resend API キー>" --stack dev
+```
 
 #### 署名の鍵の版
 
