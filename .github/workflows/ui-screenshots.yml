@@ -1,6 +1,6 @@
 # 画面を変更する PR で、wrangler dev + Playwright（Nix 固定）により
 # スマートフォン幅（390px）のスクリーンショットと基準画像との差分を撮り、
-# screenshots ブランチへ上げて PR コメントに埋め込む（ADR 0011）。
+# ui-screenshots ブランチへ上げて PR コメントに埋め込む（ADR 0011）。
 # 必須の check とは別のワークフローとし、視覚差分では CI を落とさない。
 name: UI Screenshots
 
@@ -44,7 +44,7 @@ jobs:
       - name: スクリーンショットと差分を撮る（390px）
         run: nix develop .#ts --command pnpm run e2e:screenshots
 
-      - name: screenshots ブランチへ画像を保存する
+      - name: ui-screenshots ブランチへ画像を保存する
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
@@ -55,18 +55,18 @@ jobs:
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          if git ls-remote --exit-code --heads origin screenshots >/dev/null 2>&1; then
-            git fetch origin screenshots
-            git worktree add --detach "$WORK_DIR" origin/screenshots
+          if git ls-remote --exit-code --heads origin ui-screenshots >/dev/null 2>&1; then
+            git fetch origin ui-screenshots
+            git worktree add --detach "$WORK_DIR" origin/ui-screenshots
             (
               cd "$WORK_DIR"
-              git checkout -B screenshots
+              git checkout -B ui-screenshots
             )
           else
             git worktree add --detach "$WORK_DIR" HEAD
             (
               cd "$WORK_DIR"
-              git checkout --orphan screenshots
+              git checkout --orphan ui-screenshots
               git rm -rf . >/dev/null 2>&1 || true
             )
           fi
@@ -88,13 +88,13 @@ jobs:
             fi
             git commit -m "chore(screenshots): update PR #${PR_NUMBER}"
             for attempt in 1 2 3; do
-              if git push origin screenshots; then
+              if git push origin ui-screenshots; then
                 break
               fi
               if [ "$attempt" -eq 3 ]; then
                 exit 1
               fi
-              git pull --rebase origin screenshots
+              git pull --rebase origin ui-screenshots
             done
           )
 
@@ -110,7 +110,7 @@ jobs:
             const reportMd = fs.readFileSync("e2e/output/report.md", "utf8").trim();
 
             const marker = "<!-- ui-screenshots-comment -->";
-            const rawBase = `https://raw.githubusercontent.com/${repo}/screenshots/pr-${prNumber}`;
+            const rawBase = `https://raw.githubusercontent.com/${repo}/ui-screenshots/pr-${prNumber}`;
 
             const imageSections = report.results.map((r) => {
               const actualUrl = `${rawBase}/actual/${r.name}.png?t=${sha}`;
@@ -171,14 +171,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if ! git ls-remote --exit-code --heads "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" screenshots >/dev/null 2>&1; then
+          if ! git ls-remote --exit-code --heads "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" ui-screenshots >/dev/null 2>&1; then
             exit 0
           fi
 
           WORK_DIR="$(mktemp -d)"
           trap 'rm -rf "$WORK_DIR"' EXIT
 
-          git clone --depth 1 --branch screenshots \
+          git clone --depth 1 --branch ui-screenshots \
             "https://x-access-token:${GH_TOKEN}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git" \
             "$WORK_DIR"
 
@@ -192,11 +192,11 @@ jobs:
           git rm -rf "pr-${PR_NUMBER}"
           git commit -m "chore(screenshots): clean up PR #${PR_NUMBER}"
           for attempt in 1 2 3; do
-            if git push origin screenshots; then
+            if git push origin ui-screenshots; then
               break
             fi
             if [ "$attempt" -eq 3 ]; then
               exit 1
             fi
-            git pull --rebase origin screenshots
+            git pull --rebase origin ui-screenshots
           done
