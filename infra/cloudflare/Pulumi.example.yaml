@@ -9,3 +9,5 @@ config:
   tenkyu-cloudflare:databaseName: tenkyu-db
   # D1 を置く地域の希望（ADR 0017：アジア太平洋）。apac、wnam、enam、weur、eeur、oc から選ぶ
   tenkyu-cloudflare:primaryLocationHint: apac
+  # 障害通知の宛先メールアドレス（空のままにし、Pulumi.<スタック名>.yaml にだけ設定する）
+  tenkyu-cloudflare:alertEmail: ""

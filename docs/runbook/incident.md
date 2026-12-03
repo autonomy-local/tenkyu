@@ -61,8 +61,9 @@ engawa や Bunko などの連携サービスが Tenkyu にセッションの検�
 
 | 確認場所 | 主に見る項目・内容 | 目的 |
 | --- | --- | --- |
+| **Cloudflare Notifications（通知メール / Webhook）** | ・通知されたポリシー名（`Tenkyu Workers Error Alert`）と発生時刻<br>・通知対象のリソース・エラー率の急増 | 障害発生の一次検知。通知が来たら下の「Workers のログ」と「D1（`auth_events`）」を順に確認する |
 | **Cloudflare Workers のログ** | ・Workers の実行時エラー・未処理の例外<br>・HTTP ステータス（5xx、4xx）の発生状況<br>・Service Binding や外部 API 呼び出しの所要時間・エラー | Worker 自体の稼働状態、クラッシュの有無、エンドポイントの入出力異常の検知 |
-| **Cloudflare D1** | ・セッションテーブル、`identities`、`auth_events` の状態<br>・D1 クエリの成否やタイムアウト<br>・データの不整合や破損の有無 | 認証データやセッション永続化層の異常検知、障害原因の特定 |
+| **Cloudflare D1** | ・セッションテーブル、`identities`、`auth_events`（`code_send` の `failure` 件数等）の状態<br>・D1 クエリの成否やタイムアウト<br>・データの不整合や破損の有無 | 認証データ・メール送信失敗やセッション永続化層の異常検知、障害原因の特定 |
 | **Resend の管理画面** | ・メール送信ログ（Sent / Delivered / Bounced / Suppressed）<br>・API リクエスト数とレート制限<br>・ドメイン設定（SPF / DKIM / DMARC）の認証状況 | メールの到達状況の把握、バウンスや送信制限・ドメイン設定異常の検知 |
 
 ---

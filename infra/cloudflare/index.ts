@@ -2,6 +2,7 @@
 // Worker の設定、Service Bindings、秘密の値は今-6c で足す。
 import * as cloudflare from "@pulumi/cloudflare";
 import * as pulumi from "@pulumi/pulumi";
+import { setupMonitoring } from "./monitoring";
 
 const config = new pulumi.Config();
 
@@ -24,3 +25,7 @@ const db = new cloudflare.D1Database(
 // wrangler.toml の database_id に入れる値
 export const d1DatabaseId = db.id;
 export const d1DatabaseName = db.name;
+
+// エラー監視・通知（#65）
+const monitoring = setupMonitoring({ accountId, config });
+export const notificationPolicyId = monitoring.notificationPolicyId;
