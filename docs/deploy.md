@@ -94,18 +94,41 @@ pulumi config set --secret resendApiKey "<Resend API キー>" --stack dev
 
 #### 署名の鍵の版
 
-署名の鍵は2つの秘密の値に置きます（`src/keys/secret-keystore.ts`）。
+署名の鍵は2つの秘密の値に置きます（`src/keys/secret-keystore.ts`）。方式は ML-DSA-87（RFC 9964：`kty: "AKP"`、`alg: "ML-DSA-87"`）のみを受け付けます。
 
 | 秘密の値 | 中身 | 使い道 |
 | --- | --- | --- |
-| `SIGNING_KEY_JWK` | 今の版の秘密鍵（P-256 の JWK。`kid` に版の名前を入れる） | 署名と検証 |
-| `SIGNING_KEY_JWK_PREVIOUS` | 前の版の鍵（任意。秘密鍵でも公開鍵でもよい） | 検証だけ |
+| `SIGNING_KEY_JWK` | 今の版の秘密鍵（ML-DSA-87 の JWK。`kid` に版の名前を入れる） | 署名と検証 |
+| `SIGNING_KEY_JWK_PREVIOUS` | 前の版の鍵（任意。ML-DSA-87 の秘密鍵でも公開鍵でもよい） | 検証だけ |
 
-入れ替えの手順（Pulumi 管理中）：
+##### 鍵の作り方
 
-`infra/cloudflare/index.ts` が `signingKeyJwk` と `signingKeyJwkPrevious` を Worker に反映するため、鍵の入れ替えは Pulumi のスタック設定で更新します（`wrangler secret put` だけで替えると、次の Pulumi 更新時に古い鍵に戻ります）。
+開発シェル（`nix develop .#ts`）の Node.js（WebCrypto）で ML-DSA-87 の秘密鍵 JWK を作れます（`kid` は版の名前、例：`2026-12-v1`）。生成した JWK はファイルや履歴に残さず、そのまま秘密の値に入れます。
 
-1. 新しい鍵を作り、`kid` に新しい版の名前（例：`2026-12-v2`）を入れる
+```sh
+nix develop .#ts -c node -e '
+const kid = process.argv[1];
+const pair = await crypto.subtle.generateKey({ name: "ML-DSA-87" }, true, ["sign", "verify"]);
+const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+process.stdout.write(JSON.stringify({ kty: jwk.kty, alg: jwk.alg, pub: jwk.pub, priv: jwk.priv, kid }) + "\n");
+' "2026-12-v1"
+```
+
+##### 入れ方と入れ替えの手順（Pulumi 管理中）
+
+`infra/cloudflare/index.ts` が `signingKeyJwk` と `signingKeyJwkPrevious` を Worker に反映するため、鍵の設定と入れ替えは Pulumi のスタック設定で行います（`wrangler secret put` だけで替えると、次の Pulumi 更新時に古い鍵に戻ります）。
+
+初めて入れるとき：
+
+```sh
+cd infra/cloudflare
+pulumi config set --secret signingKeyJwk '<作った ML-DSA-87 の秘密鍵 JWK>' --stack <スタック名>
+just infra-up cloudflare <スタック名>
+```
+
+入れ替えるとき：
+
+1. 上の手順で新しい鍵を作り、`kid` に新しい版の名前（例：`2026-12-v2`）を入れる
 2. 今の鍵 A を `signingKeyJwkPrevious` に、新しい鍵 B を `signingKeyJwk` に入れて Pulumi を更新する：
    ```sh
    cd infra/cloudflare
@@ -121,7 +144,7 @@ pulumi config set --secret resendApiKey "<Resend API キー>" --stack dev
    just infra-up cloudflare <スタック名>
    ```
 
-2つの値の `kid` が同じだと、Worker は起動の時に失敗します。
+2つの値の `kid` が同じ場合や、P-256 など ML-DSA-87 以外の鍵を入れた場合、Worker は起動の時に失敗します。
 
 #### メールの送信（Resend）
 

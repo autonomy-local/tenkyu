@@ -51,6 +51,7 @@ export default defineConfig({
       wrangler: { configPath: "./wrangler.toml" },
       // migrations/ を読み、テストの前に test/apply-migrations.ts で手元の D1 に当てる
       miniflare: {
+        compatibilityFlags: ["webcrypto_modern_algorithms"],
         bindings: {
           TEST_MIGRATIONS: await readD1Migrations(
             join(process.cwd(), "migrations"),
