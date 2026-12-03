@@ -1,27 +1,18 @@
-import {
-  type Component,
-  createEffect,
-  createSignal,
-  For,
-  Show,
-} from "solid-js";
+import { type Component, createEffect, For, Show } from "solid-js";
 import * as styles from "../App.css";
-import {
-  type AdminIdentity,
-  disableIdentity,
-  fetchPrincipalIdentities,
-} from "../api/identities";
+import type { AdminIdentity } from "../api/identities";
 import { type FetchLike, formatTimestamp } from "../api/principals";
-import {
-  fetchPrincipalSessions,
-  type PrincipalSession,
-  revokeSession,
-} from "../api/sessions";
+import { createPrincipalDetailState } from "./principalDetailState";
 
 type PrincipalDetailProps = {
   principalId: string;
   /** API 呼び出しの口（テストで差し替える） */
   fetcher?: FetchLike;
+  /** 認証の手段一覧が更新されたときに親へ通知する */
+  onIdentitiesUpdated?: (
+    principalId: string,
+    identities: AdminIdentity[],
+  ) => void;
 };
 
 const shortId = (id: string): string =>
@@ -31,94 +22,32 @@ const shortId = (id: string): string =>
  * 主体の認証の手段一覧と無効化、セッション一覧と失効の操作パネル（次-4d）。
  */
 export const PrincipalDetail: Component<PrincipalDetailProps> = (props) => {
-  const [identities, setIdentities] = createSignal<AdminIdentity[]>([]);
-  const [sessions, setSessions] = createSignal<PrincipalSession[]>([]);
-  const [loading, setLoading] = createSignal(false);
-  const [error, setError] = createSignal<string | null>(null);
-  const [notice, setNotice] = createSignal<string | null>(null);
-  const [busyIdentityId, setBusyIdentityId] = createSignal<string | null>(null);
-  const [busySessionId, setBusySessionId] = createSignal<string | null>(null);
-
-  const loadAll = async (principalId: string) => {
-    setLoading(true);
-    setError(null);
-    const [identRes, sessRes] = await Promise.all([
-      fetchPrincipalIdentities(principalId, props.fetcher),
-      fetchPrincipalSessions(principalId, props.fetcher),
-    ]);
-    setLoading(false);
-
-    if (!identRes.ok) {
-      setError(identRes.error);
-      return;
-    }
-    if (!sessRes.ok) {
-      setError(sessRes.error);
-      return;
-    }
-    setIdentities(identRes.identities);
-    setSessions(sessRes.sessions);
-  };
+  const {
+    identities,
+    sessions,
+    loading,
+    error,
+    notice,
+    busyIdentityId,
+    busySessionId,
+    loadAll,
+    handleDisableIdentity,
+    handleRevokeSession,
+    resetNotice,
+  } = createPrincipalDetailState({
+    getPrincipalId: () => props.principalId,
+    getFetcher: () => props.fetcher,
+    onIdentitiesUpdated: (principalId, updated) =>
+      props.onIdentitiesUpdated?.(principalId, updated),
+  });
 
   createEffect(
     () => props.principalId,
     (id) => {
-      setNotice(null);
+      resetNotice();
       void loadAll(id);
     },
   );
-
-  const handleDisableIdentity = async (identityId: string) => {
-    setBusyIdentityId(identityId);
-    setError(null);
-    setNotice(null);
-    const res = await disableIdentity(identityId, props.fetcher);
-    setBusyIdentityId(null);
-    if (!res.ok) {
-      setError(res.error);
-      return;
-    }
-    setNotice(
-      res.disabled
-        ? "認証の手段を無効化しました。"
-        : "すでに無効化されているか、対象が見つかりませんでした。",
-    );
-    const refreshed = await fetchPrincipalIdentities(
-      props.principalId,
-      props.fetcher,
-    );
-    if (refreshed.ok) {
-      setIdentities(refreshed.identities);
-    } else {
-      setError(refreshed.error);
-    }
-  };
-
-  const handleRevokeSession = async (sessionId: string) => {
-    setBusySessionId(sessionId);
-    setError(null);
-    setNotice(null);
-    const res = await revokeSession(sessionId, props.fetcher);
-    setBusySessionId(null);
-    if (!res.ok) {
-      setError(res.error);
-      return;
-    }
-    setNotice(
-      res.revoked
-        ? "セッションを失効させました。"
-        : "すでに失効しているか、対象が見つかりませんでした。",
-    );
-    const refreshed = await fetchPrincipalSessions(
-      props.principalId,
-      props.fetcher,
-    );
-    if (refreshed.ok) {
-      setSessions(refreshed.sessions);
-    } else {
-      setError(refreshed.error);
-    }
-  };
 
   return (
     <div class={styles.detailPanel}>
@@ -211,7 +140,9 @@ export const PrincipalDetail: Component<PrincipalDetailProps> = (props) => {
                           <button
                             type="button"
                             class={styles.dangerButton}
-                            disabled={busyIdentityId() === identity.id}
+                            disabled={
+                              loading() || busyIdentityId() === identity.id
+                            }
                             onClick={() =>
                               void handleDisableIdentity(identity.id)
                             }
@@ -311,7 +242,9 @@ export const PrincipalDetail: Component<PrincipalDetailProps> = (props) => {
                             <button
                               type="button"
                               class={styles.dangerButton}
-                              disabled={busySessionId() === session.id}
+                              disabled={
+                                loading() || busySessionId() === session.id
+                              }
                               onClick={() =>
                                 void handleRevokeSession(session.id)
                               }

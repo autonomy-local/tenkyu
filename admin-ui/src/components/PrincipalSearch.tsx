@@ -1,5 +1,6 @@
 import { type Component, createSignal, For, Show } from "solid-js";
 import * as styles from "../App.css";
+import type { AdminIdentity } from "../api/identities";
 import {
   type FetchLike,
   type FoundPrincipal,
@@ -60,6 +61,28 @@ export const PrincipalSearch: Component<PrincipalSearchProps> = (props) => {
   const handleSubmit = async (event: Event) => {
     event.preventDefault();
     await runSearch();
+  };
+
+  const handleIdentitiesUpdated = (
+    principalId: string,
+    updatedIdentities: AdminIdentity[],
+  ) => {
+    setPrincipals((prev) =>
+      prev.map((principal) =>
+        principal.id === principalId
+          ? {
+              ...principal,
+              identities: updatedIdentities.map(
+                ({ provider, created_at, disabled_at }) => ({
+                  provider,
+                  created_at,
+                  disabled_at,
+                }),
+              ),
+            }
+          : principal,
+      ),
+    );
   };
 
   return (
@@ -192,6 +215,7 @@ export const PrincipalSearch: Component<PrincipalSearchProps> = (props) => {
                     <PrincipalDetail
                       principalId={principal.id}
                       fetcher={props.fetcher}
+                      onIdentitiesUpdated={handleIdentitiesUpdated}
                     />
                   </Show>
                 </div>
