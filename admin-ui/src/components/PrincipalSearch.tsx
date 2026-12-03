@@ -1,5 +1,6 @@
 import { type Component, createSignal, For, Show } from "solid-js";
 import * as styles from "../App.css";
+import type { AdminIdentity } from "../api/identities";
 import {
   type FetchLike,
   type FoundPrincipal,
@@ -7,6 +8,7 @@ import {
   type SearchBy,
   searchPrincipals,
 } from "../api/principals";
+import { PrincipalDetail } from "./PrincipalDetail";
 
 type PrincipalSearchProps = {
   /** 検索の口（テストで差し替える） */
@@ -18,17 +20,23 @@ type PrincipalSearchProps = {
  * 内部の ID またはメールアドレスで主体を検索し、紐づく認証手段の一覧を表示する。
  */
 export const PrincipalSearch: Component<PrincipalSearchProps> = (props) => {
+  const initialId =
+    typeof window !== "undefined"
+      ? (new URLSearchParams(window.location.search).get("id")?.trim() ?? "")
+      : "";
+
   const [by, setBy] = createSignal<SearchBy>("id");
-  const [query, setQuery] = createSignal("");
+  const [query, setQuery] = createSignal(initialId);
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [searched, setSearched] = createSignal(false);
   const [principals, setPrincipals] = createSignal<FoundPrincipal[]>([]);
+  const [expandedId, setExpandedId] = createSignal<string | null>(null);
 
-  const handleSubmit = async (event: Event) => {
-    event.preventDefault();
+  const runSearch = async (autoExpandId?: string) => {
     setLoading(true);
     setError(null);
+    setExpandedId(null);
     const result = await searchPrincipals(by(), query(), props.fetcher);
     setLoading(false);
     setSearched(true);
@@ -38,6 +46,43 @@ export const PrincipalSearch: Component<PrincipalSearchProps> = (props) => {
       return;
     }
     setPrincipals(result.principals);
+    if (
+      autoExpandId &&
+      result.principals.some((principal) => principal.id === autoExpandId)
+    ) {
+      setExpandedId(autoExpandId);
+    }
+  };
+
+  if (initialId) {
+    void runSearch(initialId);
+  }
+
+  const handleSubmit = async (event: Event) => {
+    event.preventDefault();
+    await runSearch();
+  };
+
+  const handleIdentitiesUpdated = (
+    principalId: string,
+    updatedIdentities: AdminIdentity[],
+  ) => {
+    setPrincipals((prev) =>
+      prev.map((principal) =>
+        principal.id === principalId
+          ? {
+              ...principal,
+              identities: updatedIdentities.map(
+                ({ provider, created_at, disabled_at }) => ({
+                  provider,
+                  created_at,
+                  disabled_at,
+                }),
+              ),
+            }
+          : principal,
+      ),
+    );
   };
 
   return (
@@ -105,12 +150,27 @@ export const PrincipalSearch: Component<PrincipalSearchProps> = (props) => {
               </p>
             }
           >
-            <For each={principals()}>
+            <For each={principals()} keyed={(principal) => principal.id}>
               {(principal) => (
                 <div class={styles.principalBox}>
                   <div class={styles.principalIdRow}>
                     <span class={styles.badge}>主体 ID</span>
-                    <span class={styles.mono}>{principal.id}</span>
+                    <span class={styles.mono}>{principal().id}</span>
+                    <button
+                      type="button"
+                      class={styles.secondaryButton}
+                      onClick={() =>
+                        setExpandedId(
+                          expandedId() === principal().id
+                            ? null
+                            : principal().id,
+                        )
+                      }
+                    >
+                      {expandedId() === principal().id
+                        ? "手段・セッションを閉じる"
+                        : "手段・セッションを管理"}
+                    </button>
                   </div>
                   <table class={styles.table}>
                     <thead>
@@ -121,7 +181,7 @@ export const PrincipalSearch: Component<PrincipalSearchProps> = (props) => {
                       </tr>
                     </thead>
                     <tbody>
-                      <For each={principal.identities}>
+                      <For each={principal().identities}>
                         {(identity) => (
                           <tr>
                             <td class={styles.td}>
@@ -153,6 +213,13 @@ export const PrincipalSearch: Component<PrincipalSearchProps> = (props) => {
                       </For>
                     </tbody>
                   </table>
+                  <Show when={expandedId() === principal().id}>
+                    <PrincipalDetail
+                      principalId={principal().id}
+                      fetcher={props.fetcher}
+                      onIdentitiesUpdated={handleIdentitiesUpdated}
+                    />
+                  </Show>
                 </div>
               )}
             </For>
