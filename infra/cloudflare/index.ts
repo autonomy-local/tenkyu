@@ -1,5 +1,9 @@
-// Tenkyu の配備先（Cloudflare）の構成。今は D1 だけ（Issue #57）。
-// Worker の設定、Service Bindings、秘密の値は今-6c で足す。
+// Tenkyu の配備先（Cloudflare）の構成。
+// D1 データベース、Worker の設定・バインディング・秘密の値・Cron・非公開設定を宣言する（Issue #57, #63）。
+// Cloudflare Access（ポリシー・管理ホスト名）は #81 で足す。
+import * as crypto from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import * as cloudflare from "@pulumi/cloudflare";
 import * as pulumi from "@pulumi/pulumi";
 
@@ -9,6 +13,24 @@ const config = new pulumi.Config();
 const accountId = config.require("accountId");
 const databaseName = config.get("databaseName") ?? "tenkyu-db";
 const primaryLocationHint = config.get("primaryLocationHint") ?? "apac";
+
+// Worker の基本設定
+const workerName = config.get("workerName") ?? "tenkyu";
+const compatibilityDate = config.get("compatibilityDate") ?? "2024-04-05";
+const principalsBackend = config.get("principalsBackend") ?? "d1";
+const firebaseEnabled = config.get("firebaseEnabled") ?? "false";
+const mailer = config.get("mailer") ?? "resend";
+const mailFrom = config.get("mailFrom");
+const ledgerServiceName = config.get("ledgerServiceName");
+const adminHost = config.get("adminHost");
+const accessTeamDomain = config.get("accessTeamDomain");
+const accessAud = config.get("accessAud");
+const workerBundlePath = path.resolve(
+  __dirname,
+  config.get("workerBundlePath") ?? "../../dist/worker/index.js",
+);
+const allowPlaceholderWorker =
+  config.getBoolean("allowPlaceholderWorker") ?? false;
 
 const db = new cloudflare.D1Database(
   "tenkyu-db",
@@ -21,6 +43,124 @@ const db = new cloudflare.D1Database(
   { protect: true },
 );
 
+// Worker のバインディング（D1、Service Bindings、環境変数、秘密の値）
+const bindings: pulumi.Input<cloudflare.types.input.WorkersScriptBinding>[] = [
+  {
+    name: "DB",
+    type: "d1",
+    id: db.id,
+  },
+  {
+    name: "PRINCIPALS_BACKEND",
+    type: "plain_text",
+    text: principalsBackend,
+  },
+  {
+    name: "FIREBASE_ENABLED",
+    type: "plain_text",
+    text: firebaseEnabled,
+  },
+  {
+    name: "MAILER",
+    type: "plain_text",
+    text: mailer,
+  },
+];
+
+// 任意の設定値（vars）
+const optionalPlainVars: Array<[string, string | undefined]> = [
+  ["MAIL_FROM", mailFrom],
+  ["ADMIN_HOST", adminHost],
+  ["ACCESS_TEAM_DOMAIN", accessTeamDomain],
+  ["ACCESS_AUD", accessAud],
+];
+for (const [name, text] of optionalPlainVars) {
+  if (text && text.trim() !== "") {
+    bindings.push({ name, type: "plain_text", text });
+  }
+}
+
+// Mizucho（主体の台帳 Worker）への Service Binding
+if (ledgerServiceName && ledgerServiceName.trim() !== "") {
+  bindings.push({
+    name: "LEDGER",
+    type: "service",
+    service: ledgerServiceName,
+  });
+}
+
+// 秘密の値（Pulumi の暗号化設定 secret から読む。リポジトリに平文を書かない）
+const secretBindings: Array<[string, string]> = [
+  ["EMAIL_HASH_KEY", "emailHashKey"],
+  ["PAIRWISE_KEY", "pairwiseKey"],
+  ["RESEND_API_KEY", "resendApiKey"],
+  ["SIGNING_KEY_JWK", "signingKeyJwk"],
+  ["SIGNING_KEY_JWK_PREVIOUS", "signingKeyJwkPrevious"],
+];
+for (const [bindingName, configKey] of secretBindings) {
+  const secretValue = config.getSecret(configKey);
+  if (secretValue) {
+    bindings.push({
+      name: bindingName,
+      type: "secret_text",
+      text: secretValue,
+    });
+  }
+}
+
+// 設定変更時に 503 の仮コードで本体を上書きしないよう、ビルド済みの Worker バンドルを使う。
+// 初回作成時などバンドルがない場合は、allowPlaceholderWorker=true を明示したときのみ仮コードを許可する。
+const resolveWorkerCode = (): {
+  content?: string;
+  contentFile?: string;
+  contentSha256?: string;
+} => {
+  if (fs.existsSync(workerBundlePath)) {
+    const bytes = fs.readFileSync(workerBundlePath);
+    return {
+      contentFile: workerBundlePath,
+      contentSha256: crypto.createHash("sha256").update(bytes).digest("hex"),
+    };
+  }
+  if (allowPlaceholderWorker) {
+    return {
+      content:
+        "export default { fetch() { return new Response('not deployed yet', { status: 503 }); } };",
+    };
+  }
+  throw new Error(
+    `Worker のビルド済みバンドル (${workerBundlePath}) が見つかりません。先に \`npx wrangler deploy --dry-run --outdir dist/worker\` を実行してください（初回プレビューのみ allowPlaceholderWorker: true で仮コードを使えます）。`,
+  );
+};
+
+const worker = new cloudflare.WorkersScript("tenkyu-worker", {
+  accountId,
+  scriptName: workerName,
+  mainModule: path.basename(workerBundlePath),
+  ...resolveWorkerCode(),
+  compatibilityDate,
+  keepAssets: true,
+  keepBindings: ["assets"],
+  bindings,
+});
+
+// 内部専用（workers.dev およびプレビュー URL を無効化。ADR 0001、.tours/infra.tour）
+new cloudflare.WorkersScriptSubdomain("tenkyu-worker-subdomain", {
+  accountId,
+  scriptName: worker.scriptName,
+  enabled: false,
+  previewsEnabled: false,
+});
+
+// 期限切れデータ削除の Cron Trigger（wrangler.toml の [triggers] と同じ）
+new cloudflare.WorkersCronTrigger("tenkyu-worker-cron", {
+  accountId,
+  scriptName: worker.scriptName,
+  schedules: [{ cron: "30 18 * * *" }],
+});
+
 // wrangler.toml の database_id に入れる値
 export const d1DatabaseId = db.id;
 export const d1DatabaseName = db.name;
+// 呼ぶ側のサービス（engawa、bunko 等）が Service Binding で参照する Worker 名
+export const workerScriptName = worker.scriptName;

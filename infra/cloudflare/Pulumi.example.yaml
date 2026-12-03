@@ -1,7 +1,14 @@
 # スタックの設定の例。写して Pulumi.<スタック名>.yaml にし、値を自分のものに置き換える（docs/deploy.md の「Pulumi の準備」）。
 #   cp Pulumi.example.yaml Pulumi.dev.yaml
-# Pulumi.<スタック名>.yaml は .gitignore 済み。アカウントの ID をリポジトリに入れない。
+# Pulumi.<スタック名>.yaml は .gitignore 済み。アカウントの ID や秘密の値をリポジトリに入れない。
 # API トークンはここに書かず、環境変数 CLOUDFLARE_API_TOKEN で渡す。
+#
+# 秘密の値は以下のコマンドで暗号化して設定する（このファイルには空の値・コメントのみ置く）：
+#   pulumi config set --secret emailHashKey "<ランダムな鍵>"
+#   pulumi config set --secret pairwiseKey "<ランダムな鍵>"
+#   pulumi config set --secret resendApiKey "<Resend API キー>"
+#   pulumi config set --secret signingKeyJwk "<JWK JSON>"
+#   pulumi config set --secret signingKeyJwkPrevious "<旧 JWK JSON（鍵入れ替え時のみ）>"
 config:
   # Cloudflare のアカウントの ID（ダッシュボードの「Account ID」。32桁の16進数）。下は例の値
   tenkyu-cloudflare:accountId: "00000000000000000000000000000000"
@@ -9,3 +16,15 @@ config:
   tenkyu-cloudflare:databaseName: tenkyu-db
   # D1 を置く地域の希望（ADR 0017：アジア太平洋）。apac、wnam、enam、weur、eeur、oc から選ぶ
   tenkyu-cloudflare:primaryLocationHint: apac
+  # Tenkyu Worker の名前（wrangler.toml の name と合わせる）
+  tenkyu-cloudflare:workerName: tenkyu
+  # 主体の台帳の実装（d1 または mizucho）
+  tenkyu-cloudflare:principalsBackend: d1
+  # Firebase ログインの有効/無効（ADR 0008・#268 により本番は false）
+  tenkyu-cloudflare:firebaseEnabled: "false"
+  # メール送信の実装（resend または memory）
+  tenkyu-cloudflare:mailer: resend
+  # 差出人メールアドレス（例：Tenkyu <no-reply@auth.example.org>）
+  tenkyu-cloudflare:mailFrom: ""
+  # Mizucho Worker への Service Binding 名（principalsBackend=mizucho のときに指定）
+  tenkyu-cloudflare:ledgerServiceName: ""
