@@ -1,0 +1,22 @@
+# PR の作成・更新を review / external-pr（main の側で動く）に知らせるだけの workflow。
+# ここでは何もしない（PR の側の workflow なので、判定をここに置かない）。
+name: review-trigger
+
+on:
+  pull_request:
+    types:
+      [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
+
+permissions: {}
+
+jobs:
+  notify:
+    # 判定が付け替える review:* のラベルでは起動しない（review:escalate だけ通す）
+    if: >-
+      !((github.event.action == 'labeled' || github.event.action == 'unlabeled')
+        && startsWith(github.event.label.name, 'review:')
+        && github.event.label.name != 'review:escalate')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "PR の変更を review / external-pr に知らせる"
