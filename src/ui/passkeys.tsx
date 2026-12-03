@@ -33,6 +33,8 @@ export const PasskeysPage = ({
     <h1 class={classes.heading}>パスキーの管理</h1>
     <p class={classes.lead}>
       登録されているパスキーの名前を変えたり、削除したりできます。
+      <br />
+      <a href="/auth/passkeys/register">新しいパスキーを登録する</a>
     </p>
     {status && (
       <p class={classes.lead} role="status">
