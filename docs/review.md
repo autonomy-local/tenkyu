@@ -41,7 +41,7 @@
 
 ```
 PR を開く・push する
-  └ review（pull_request_target、main の側の設定で動く）
+  └ review-trigger → review（workflow_run、main の側の設定で動く）
        ├ 段階を判定 → review:critical / standard / light のラベル
        ├ PR にコメント：理由、読むファイル、領域、ツアー、担当
        ├ light なら自動マージを入れる（light でなくなったら外す）
@@ -51,7 +51,7 @@ PR を開く・push する
 review-gate が success ＋ check が success → マージできる
 ```
 
-**判定は PR の側では動かない。** 設定（risk.yml、CODEOWNERS）とスクリプトは main の側のものを使い、PR のコードは checkout も実行もしない。PR が自分の段階を下げたり、関門を書き換えたりできないように。risk.yml と判定のスクリプトの変更自体も critical。
+**判定は PR の側では動かない。** 設定（risk.yml、CODEOWNERS）とスクリプトは main の側のものを使い、PR のコードは checkout も実行もしない。PR が自分の段階を下げたり、関門を書き換えたりできないように。`pull_request_target` は GitHub の既定停止（2026-12-02）を避けるため使わず、権限を持たない `review-trigger`（`pull_request`）から `workflow_run` で `review` と `external-pr` を起動する。risk.yml と判定のスクリプトの変更自体も critical。
 
 ## critical のレビューの仕方
 

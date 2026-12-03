@@ -2,13 +2,14 @@
 # 主の止め方は、リポジトリの設定（Settings → General → Features → Pull requests → Collaborators only）。
 # これは設定が外れたとき・効かなかったときの保険。
 #
-# pull_request_target で動かし、判定のスクリプトは main の側（base）を使う。
+# workflow_run で動かし、判定のスクリプトは main の側（base）を使う。
 # PR の側のコードは checkout も実行もしない。
 name: external-pr
 
 on:
-  pull_request_target:
-    types: [opened, reopened]
+  workflow_run:
+    workflows: [review-trigger]
+    types: [completed]
 
 permissions:
   contents: read # base 側の判定スクリプトの取得
@@ -17,22 +18,35 @@ permissions:
 
 jobs:
   close:
-    # 公開の関係者と、同じリポジトリの bot の PR はここで飛ばす。
-    # 非公開の組織メンバーは author_association で見分けられないため、スクリプト側で権限を確かめる。
+    # 外からの PR（別リポジトリのフォーク、またはリポジトリ外のアカウント）を対象にする
     if: >-
-      github.event.pull_request.head.repo.full_name != github.repository
-      || (!contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-          && github.event.pull_request.user.type != 'Bot')
+      github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.head_repository.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          persist-credentials: false
+          persist-credentials: false # 既定のブランチ（main）
           sparse-checkout: scripts/review
+      - name: PR の番号を探す
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+        run: |
+          n="$RUN_PR"
+          if [ -z "$n" ]; then
+            n=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/pulls" -q '[.[] | select(.state=="open")][0].number // empty')
+          fi
+          if [ -z "$n" ]; then
+            echo "::notice::HEAD_SHA=${HEAD_SHA} に対応するオープンな PR が見つからなかったため、external-pr チェックをスキップします"
+          fi
+          echo "number=$n" >> "$GITHUB_OUTPUT"
       - name: 外からの PR なら案内して閉じる
+        if: steps.pr.outputs.number != ''
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
         run: python3 scripts/review/external_pr.py --pr "$PR_NUMBER"

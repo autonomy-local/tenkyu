@@ -10,8 +10,8 @@
     },
     {
       "file": ".github/workflows/review.yml",
-      "pattern": "pull_request_target",
-      "description": "判定は pull_request_target で動き、**main の側**の設定とスクリプトを使う。PR の側のコードは checkout も実行もしない。ここを pull_request に変えると、PR が自分の判定を書き換えられるようになる。"
+      "pattern": "workflow_run",
+      "description": "判定は review-trigger.yml（pull_request）からの workflow_run で動き、**main の側**の設定とスクリプトを使う。PR の側のコードは checkout も実行もしない。ここを直接 pull_request に変えると、PR が自分の判定を書き換えられるようになる。"
     },
     {
       "file": ".github/workflows/review-gate.yml",
