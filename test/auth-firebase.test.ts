@@ -8,14 +8,18 @@ import {
   SignJWT,
 } from "jose";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { importUsers } from "../scripts/import-firebase/import";
 import { SERVICE_HEADER, type VerifySessionResponse } from "../src/contract";
 import { disable, link } from "../src/identities";
+import { MemoryMailSender } from "../src/mail/memory";
+import { D1PrincipalLedger } from "../src/principals/d1";
 import { auth, SESSION_TTL_SECONDS } from "../src/routes/auth";
 import { contract } from "../src/routes/contract";
 import { SESSION_COOKIE_NAME } from "../src/sessions/cookie";
 import type { FirebaseVerifyOptions } from "../src/verifiers/firebase/verify";
 
 const PROJECT_ID = "tenkyu-test";
+const EMAIL_HASH_KEY = "test-hash-key";
 const SERVICE = "engawa";
 const ORIGIN = "https://engawa.example";
 const PRINCIPAL_ID = "principal-123";
@@ -26,6 +30,7 @@ let trusted: KeyPair;
 let untrusted: KeyPair;
 let defaultKeys: FirebaseVerifyOptions["keys"];
 let currentKeys: FirebaseVerifyOptions["keys"];
+let currentMail: MemoryMailSender;
 
 beforeAll(async () => {
   trusted = await generateKeyPair("RS256", { extractable: true });
@@ -40,11 +45,16 @@ const buildApp = () => {
     Bindings: typeof env & {
       FIREBASE_ENABLED?: string;
       FIREBASE_PROJECT_ID?: string;
+      EMAIL_HASH_KEY?: string;
     };
-    Variables: { firebaseKeys?: FirebaseVerifyOptions["keys"] };
+    Variables: {
+      firebaseKeys?: FirebaseVerifyOptions["keys"];
+      mail?: MemoryMailSender;
+    };
   }>();
   app.use(async (c, next) => {
     c.set("firebaseKeys", currentKeys);
+    c.set("mail", currentMail);
     await next();
   });
   app.route("/auth", auth);
@@ -75,6 +85,7 @@ const postFirebase = (
   options: {
     withService?: boolean;
     firebaseEnabled?: string;
+    useDefaultFirebaseEnabled?: boolean;
     rawBody?: string;
   } = {},
 ) => {
@@ -84,10 +95,9 @@ const postFirebase = (
   if (options.withService !== false) headers[SERVICE_HEADER] = SERVICE;
   const testEnv = {
     ...env,
-    FIREBASE_ENABLED:
-      options.firebaseEnabled === undefined
-        ? env.FIREBASE_ENABLED
-        : options.firebaseEnabled,
+    FIREBASE_ENABLED: options.useDefaultFirebaseEnabled
+      ? env.FIREBASE_ENABLED
+      : (options.firebaseEnabled ?? "true"),
     FIREBASE_PROJECT_ID: PROJECT_ID,
   };
   return buildApp().request(
@@ -119,8 +129,10 @@ const countRows = async (table: string) =>
 
 beforeEach(async () => {
   currentKeys = defaultKeys;
+  currentMail = new MemoryMailSender();
   for (const table of [
     "identities",
+    "email_codes",
     "sessions",
     "auth_events",
     "local_principals",
@@ -304,5 +316,134 @@ describe("POST /auth/firebase", () => {
     expect(await response.json()).toEqual({ error: "identity_disabled" });
     expect(extractSessionToken(response)).toBeNull();
     expect(await countRows("sessions")).toBe(0);
+  });
+
+  it("wrangler.toml の既定設定（FIREBASE_ENABLED=false）で POST /auth/firebase を呼んだ場合は、セッションを作らない", async () => {
+    expect(env.FIREBASE_ENABLED).toBe("false");
+    await link(env.DB, PRINCIPAL_ID, "firebase", FIREBASE_UID);
+    const response = await postFirebase(
+      { idToken: await signIdToken() },
+      { useDefaultFirebaseEnabled: true },
+    );
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "firebase_disabled" });
+    expect(extractSessionToken(response)).toBeNull();
+    expect(await countRows("sessions")).toBe(0);
+  });
+
+  it("PoC の利用者が6桁のコードでログインしたとき、載せ替えで割り当てた元の主体のセッションを作る", async () => {
+    const ledger = new D1PrincipalLedger(env.DB);
+    const report = await importUsers(
+      [
+        {
+          uid: FIREBASE_UID,
+          email: "poc@example.org",
+          disabled: false,
+        },
+      ],
+      { db: env.DB, ledger, hashKey: EMAIL_HASH_KEY },
+    );
+    expect(report.created).toBe(1);
+    const originalSub = report.mapping[0].sub;
+
+    // リリース設定（FIREBASE_ENABLED=false）では Firebase ログインが断られる
+    const fbRes = await postFirebase(
+      { idToken: await signIdToken() },
+      { useDefaultFirebaseEnabled: true },
+    );
+    expect(fbRes.status).toBe(403);
+
+    // 同じメールアドレスで6桁のコードログインを行う
+    const app = buildApp();
+    const testEnv = { ...env, EMAIL_HASH_KEY };
+    const cookies = new Map<string, string>();
+    const requestWithCookies = async (
+      path: string,
+      init: { method?: string; form?: Record<string, string> } = {},
+    ) => {
+      const headers: Record<string, string> = { [SERVICE_HEADER]: SERVICE };
+      if (cookies.size > 0) {
+        headers.Cookie = [...cookies].map(([k, v]) => `${k}=${v}`).join("; ");
+      }
+      if (init.form) {
+        headers["Content-Type"] = "application/x-www-form-urlencoded";
+      }
+      const res = await app.request(
+        `${ORIGIN}${path}`,
+        {
+          method: init.method ?? "GET",
+          headers,
+          body: init.form
+            ? new URLSearchParams(init.form).toString()
+            : undefined,
+        },
+        testEnv,
+      );
+      for (const sc of res.headers.getSetCookie()) {
+        const [pair, ...attrs] = sc.split(";");
+        const idx = pair.indexOf("=");
+        const name = pair.slice(0, idx).trim();
+        const val = pair.slice(idx + 1).trim();
+        if (attrs.some((a) => /^\s*max-age=0\s*$/i.test(a)) || val === "") {
+          cookies.delete(name);
+        } else {
+          cookies.set(name, val);
+        }
+      }
+      return res;
+    };
+
+    const hiddenFields = (html: string): Record<string, string> => {
+      const fields: Record<string, string> = {};
+      for (const m of html.matchAll(
+        /<input type="hidden" name="([^"]+)" value="([^"]*)"\/>/g,
+      )) {
+        fields[m[1]] = m[2].replace(/&amp;/g, "&");
+      }
+      return fields;
+    };
+
+    const loginPage = await requestWithCookies("/auth/login");
+    expect(loginPage.status).toBe(200);
+    const loginHidden = hiddenFields(await loginPage.text());
+
+    const loginRes = await requestWithCookies("/auth/login", {
+      method: "POST",
+      form: { ...loginHidden, email: "poc@example.org" },
+    });
+    expect(loginRes.status).toBe(303);
+
+    const code = currentMail.last()?.text.match(/\d{6}/)?.[0];
+    expect(code).toBeTruthy();
+
+    const codePage = await requestWithCookies("/auth/code");
+    expect(codePage.status).toBe(200);
+    const codeHidden = hiddenFields(await codePage.text());
+
+    const codeRes = await requestWithCookies("/auth/code", {
+      method: "POST",
+      form: { ...codeHidden, code: code as string },
+    });
+    expect(codeRes.status).toBe(303);
+
+    const sessionToken = cookies.get(SESSION_COOKIE_NAME);
+    expect(sessionToken).toBeTruthy();
+
+    const verifyRes = await app.request(
+      `${ORIGIN}/sessions/verify`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: sessionToken, service: SERVICE }),
+      },
+      testEnv,
+    );
+    expect(verifyRes.status).toBe(200);
+    expect(await verifyRes.json()).toMatchObject({
+      valid: true,
+      sub: originalSub,
+      service: SERVICE,
+      amr: "email_code",
+    });
   });
 });
