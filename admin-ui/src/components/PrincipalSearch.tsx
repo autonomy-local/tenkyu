@@ -150,22 +150,24 @@ export const PrincipalSearch: Component<PrincipalSearchProps> = (props) => {
               </p>
             }
           >
-            <For each={principals()}>
+            <For each={principals()} keyed={(principal) => principal.id}>
               {(principal) => (
                 <div class={styles.principalBox}>
                   <div class={styles.principalIdRow}>
                     <span class={styles.badge}>主体 ID</span>
-                    <span class={styles.mono}>{principal.id}</span>
+                    <span class={styles.mono}>{principal().id}</span>
                     <button
                       type="button"
                       class={styles.secondaryButton}
                       onClick={() =>
                         setExpandedId(
-                          expandedId() === principal.id ? null : principal.id,
+                          expandedId() === principal().id
+                            ? null
+                            : principal().id,
                         )
                       }
                     >
-                      {expandedId() === principal.id
+                      {expandedId() === principal().id
                         ? "手段・セッションを閉じる"
                         : "手段・セッションを管理"}
                     </button>
@@ -179,7 +181,7 @@ export const PrincipalSearch: Component<PrincipalSearchProps> = (props) => {
                       </tr>
                     </thead>
                     <tbody>
-                      <For each={principal.identities}>
+                      <For each={principal().identities}>
                         {(identity) => (
                           <tr>
                             <td class={styles.td}>
@@ -211,9 +213,9 @@ export const PrincipalSearch: Component<PrincipalSearchProps> = (props) => {
                       </For>
                     </tbody>
                   </table>
-                  <Show when={expandedId() === principal.id}>
+                  <Show when={expandedId() === principal().id}>
                     <PrincipalDetail
-                      principalId={principal.id}
+                      principalId={principal().id}
                       fetcher={props.fetcher}
                       onIdentitiesUpdated={handleIdentitiesUpdated}
                     />
