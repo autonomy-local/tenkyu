@@ -1,10 +1,10 @@
 /** 認証の手段の種類。検証の口の `amr` と、identities の `provider` に使う。 */
-export type VerifierKind = "email_code" | "passkey" | "firebase";
+export type VerifierKind = "email_code" | "firebase";
 
 /** 手段で確かめられた、手段ごとの識別子（identities の1行に当たる）。 */
 export type VerifiedIdentity = {
   provider: VerifierKind;
-  /** 手段ごとの識別子（メールアドレスのハッシュ、パスキーの ID、Firebase の uid など）。 */
+  /** 手段ごとの識別子（メールアドレスのハッシュ、Firebase の uid など）。 */
   subject: string;
 };
 

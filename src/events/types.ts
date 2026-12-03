@@ -13,7 +13,7 @@ export const EVENT_TYPES = [
 export type EventType = (typeof EVENT_TYPES)[number];
 
 /** 記録に残す認証の手段。 */
-export type EventMethod = "email_code" | "passkey" | "firebase";
+export type EventMethod = "email_code" | "firebase";
 
 /** 記録の結果。 */
 export type EventResult = "success" | "failure";

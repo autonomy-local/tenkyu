@@ -74,7 +74,7 @@ export type AdminPrincipalDeleteOptions = {
 
 /**
  * 管理の口：主体の削除（退会、次-8c）。
- * - `POST /principals/:id/delete`：主体のデータを消し（identities・sessions・passkeys・email_codes は物理削除、
+ * - `POST /principals/:id/delete`：主体のデータを消し（identities・sessions・email_codes は物理削除、
  *   auth_events は sub を NULL にして匿名化）、運営者の操作を auth_events（admin_action）に記録する。
  * 対象主体の auth_events を匿名化したあとに admin_action を記録するため、
  * 運営者自身を対象にした場合でも運営者の操作記録は sub つきで残る。
@@ -94,7 +94,6 @@ export const principalDeleteRoutes = (
     const deleted =
       result.identities > 0 ||
       result.sessions > 0 ||
-      result.passkeys > 0 ||
       result.emailCodes > 0 ||
       result.authEvents > 0;
     await recordEvent(c.env.DB, {

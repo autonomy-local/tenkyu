@@ -45,7 +45,6 @@ beforeEach(async () => {
     env.DB.prepare("DELETE FROM email_codes"),
     env.DB.prepare("DELETE FROM sessions"),
     env.DB.prepare("DELETE FROM identities"),
-    env.DB.prepare("DELETE FROM passkeys"),
     env.DB.prepare("DELETE FROM principal_profiles"),
   ]);
 });
@@ -157,13 +156,13 @@ describe("Cron Trigger", () => {
 });
 
 describe("deletePrincipal", () => {
-  it("退会する主体の identities・sessions・passkeys・email_codes・principal_profiles を物理削除し、auth_events の sub を NULL にする", async () => {
+  it("退会する主体の identities・sessions・email_codes・principal_profiles を物理削除し、auth_events の sub を NULL にする", async () => {
     await env.DB.batch([
       env.DB.prepare(
         "INSERT INTO identities (id, sub, provider, provider_subject, created_at) VALUES ('id-1', 'p-1', 'email_code', 'mail-hash-1', ?)",
       ).bind(NOW),
       env.DB.prepare(
-        "INSERT INTO identities (id, sub, provider, provider_subject, created_at) VALUES ('id-2', 'p-1', 'passkey', 'cred-1', ?)",
+        "INSERT INTO identities (id, sub, provider, provider_subject, created_at) VALUES ('id-2', 'p-1', 'firebase', 'fb-uid-1', ?)",
       ).bind(NOW),
       env.DB.prepare(
         "INSERT INTO identities (id, sub, provider, provider_subject, created_at) VALUES ('id-other', 'p-2', 'email_code', 'mail-hash-2', ?)",
@@ -178,12 +177,6 @@ describe("deletePrincipal", () => {
       env.DB.prepare(
         "INSERT INTO sessions (id, sub, service, amr, auth_time, created_at, last_active_at, expires_at) VALUES ('s-other', 'p-2', 'engawa', 'email_code', 1, 1, 1, ?)",
       ).bind(NOW + DAY),
-      env.DB.prepare(
-        "INSERT INTO passkeys (id, sub, credential_id, public_key, sign_count, name, created_at) VALUES ('pk-1', 'p-1', 'cred-1', X'0102', 0, 'PC', ?)",
-      ).bind(NOW),
-      env.DB.prepare(
-        "INSERT INTO passkeys (id, sub, credential_id, public_key, sign_count, name, created_at) VALUES ('pk-other', 'p-2', 'cred-2', X'0102', 0, 'Phone', ?)",
-      ).bind(NOW),
       env.DB.prepare(
         "INSERT INTO auth_events (id, event_type, sub, service, result, created_at) VALUES ('ev-1', 'login', 'p-1', 'engawa', 'success', ?)",
       ).bind(NOW),
@@ -202,7 +195,6 @@ describe("deletePrincipal", () => {
     expect(result).toEqual({
       identities: 2,
       sessions: 1,
-      passkeys: 1,
       emailCodes: 1,
       authEvents: 1,
       principalProfiles: 1,
@@ -211,7 +203,6 @@ describe("deletePrincipal", () => {
     expect(await ids("identities")).toEqual(["id-other"]);
     expect(await ids("email_codes")).toEqual(["ec-other"]);
     expect(await ids("sessions")).toEqual(["s-other"]);
-    expect(await ids("passkeys")).toEqual(["pk-other"]);
 
     const profiles = await env.DB.prepare(
       "SELECT sub, name FROM principal_profiles ORDER BY sub",

@@ -172,7 +172,7 @@ describe("GET /admin/api/events", () => {
         id: "e-3",
         type: "login" as const,
         principalId: "p-2",
-        method: "passkey" as const,
+        method: "firebase" as const,
         result: "failure" as const,
         occurredAt: NOW + 30,
       },

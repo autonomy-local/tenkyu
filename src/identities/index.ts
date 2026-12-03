@@ -1,6 +1,6 @@
 /**
  * identities の表（docs/schema.md の 1.）を読み書きする関数。
- * メール、Firebase、パスキーのどの手段でも、手段の識別子から主体の ID を引く・ひもづけるのはここを通す。
+ * メール、Firebase のどの手段でも、手段の識別子から主体の ID を引く・ひもづけるのはここを通す。
  */
 
 export type LinkResult =

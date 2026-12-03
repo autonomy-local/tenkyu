@@ -17,18 +17,18 @@ describe("identities の関数", () => {
 
   it("手段が違えば同じ識別子でも別の組として扱う", async () => {
     await link(env.DB, "principal-b", "firebase", "uid-b");
-    expect(await findPrincipalId(env.DB, "passkey", "uid-b")).toBeNull();
+    expect(await findPrincipalId(env.DB, "email_code", "uid-b")).toBeNull();
   });
 
   it("無効化したあとに引くと見つからない", async () => {
-    const linked = await link(env.DB, "principal-c", "passkey", "cred-c", {
+    const linked = await link(env.DB, "principal-c", "email_code", "cred-c", {
       now: () => 1_700_000_000,
     });
     if (!linked.ok) throw new Error("ひもづけに失敗した");
     expect(await disable(env.DB, linked.id, { now: () => 1_700_000_100 })).toBe(
       true,
     );
-    expect(await findPrincipalId(env.DB, "passkey", "cred-c")).toBeNull();
+    expect(await findPrincipalId(env.DB, "email_code", "cred-c")).toBeNull();
     const row = await env.DB.prepare(
       "SELECT disabled_at FROM identities WHERE id = ?",
     )
@@ -38,7 +38,7 @@ describe("identities の関数", () => {
   });
 
   it("無効化済み・ない行の無効化は false", async () => {
-    const linked = await link(env.DB, "principal-d", "passkey", "cred-d");
+    const linked = await link(env.DB, "principal-d", "email_code", "cred-d");
     if (!linked.ok) throw new Error("ひもづけに失敗した");
     expect(await disable(env.DB, linked.id)).toBe(true);
     expect(await disable(env.DB, linked.id)).toBe(false);
