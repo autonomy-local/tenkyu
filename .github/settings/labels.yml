@@ -71,6 +71,9 @@
 - name: review:escalate
   color: "5319e7"
   description: 手で critical に上げる（判定より重く扱いたいとき）
+- name: review:bypassed
+  color: "d93f0b"
+  description: CODEOWNER が review-gate を迂回してマージした
 
 # 優先度
 - name: p1

@@ -12,6 +12,7 @@ HERE = pathlib.Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parents[1]))
 ROOT = HERE.parents[3]
 
+import bypass  # noqa: E402
 import external_pr  # noqa: E402
 import gate  # noqa: E402
 import risk  # noqa: E402
@@ -365,6 +366,53 @@ class ExternalPr(unittest.TestCase):
             self.assertEqual(len(comments), 1)
             self.assertNotIn("フォークのブランチ", comments[0][1])
             self.assertEqual(patches, [("/repos/o/r/pulls/1", {"state": "closed"})])
+
+
+class BypassTests(unittest.TestCase):
+    def test_is_bypassed(self):
+        self.assertEqual(bypass.is_bypassed([{"context": "review-gate", "state": "success"}]), (False, "success"))
+        self.assertEqual(bypass.is_bypassed([{"context": "review-gate", "state": "pending"}]), (True, "pending"))
+        self.assertEqual(bypass.is_bypassed([{"context": "check", "state": "success"}]), (True, "なし"))
+        self.assertEqual(bypass.is_bypassed([]), (True, "なし"))
+
+    def run_record(self, pr, statuses, comments=None):
+        import github as gh
+        posted = []
+        orig_get, orig_paged, orig_post = gh.get, gh.paged, gh.post
+        gh.get = lambda path: pr if path.endswith("/pulls/1") else {"statuses": statuses}
+        gh.paged = lambda _path: comments or []
+        gh.post = lambda path, body: posted.append((path, body))
+        try:
+            res = bypass.record_bypass("o/r", 1)
+        finally:
+            gh.get, gh.paged, gh.post = orig_get, orig_paged, orig_post
+        return res, posted
+
+    def test_record_bypass_when_pending(self):
+        pr = {"merged": True, "head": {"sha": "abc"}, "labels": [], "merged_by": {"login": "owner"}}
+        res, posted = self.run_record(pr, [{"context": "review-gate", "state": "pending"}])
+        self.assertTrue(res)
+        self.assertEqual(posted[0], ("/repos/o/r/issues/1/labels", {"labels": ["review:bypassed"]}))
+        self.assertEqual(posted[1][0], "/repos/o/r/issues/1/comments")
+        self.assertIn("@owner", posted[1][1]["body"])
+        self.assertIn("`pending`", posted[1][1]["body"])
+
+    def test_no_bypass_when_success_or_unmerged(self):
+        pr_ok = {"merged": True, "head": {"sha": "abc"}, "labels": [], "merged_by": {"login": "owner"}}
+        res, posted = self.run_record(pr_ok, [{"context": "review-gate", "state": "success"}])
+        self.assertFalse(res)
+        self.assertEqual(posted, [])
+
+        pr_closed = {"merged": False, "head": {"sha": "abc"}, "labels": []}
+        res, posted = self.run_record(pr_closed, [])
+        self.assertFalse(res)
+        self.assertEqual(posted, [])
+
+    def test_record_bypass_idempotent(self):
+        pr = {"merged": True, "head": {"sha": "abc"}, "labels": [{"name": "review:bypassed"}], "merged_by": {"login": "owner"}}
+        res, posted = self.run_record(pr, [], comments=[{"body": f"{bypass.MARK}\nalready"}])
+        self.assertTrue(res)
+        self.assertEqual(posted, [])
 
 
 if __name__ == "__main__":

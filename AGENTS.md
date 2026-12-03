@@ -30,6 +30,7 @@
 - critical の領域（[.github/settings/risk.yml](.github/settings/risk.yml)、[ARCHITECTURE.md](ARCHITECTURE.md)）を触る前に、その領域のツアー（`.tours/`）を読みます
 - PR の「影響範囲（作成者の見立て）」を書きます。CI の判定と食い違ったら、その理由も書きます
 - **レビューの関門を弱める変更をしません**（risk.yml の段階を下げる、判定の条件を外す、判定を PR の側で動かす）。必要なら Issue で相談します
+- **エージェントは `review-gate` を迂回しません**（管理者権限があっても迂回マージを使いません）。迂回の判断は人（CODEOWNER）だけが行います
 - critical の領域のコードを大きく変えたら、ツアーも同じ PR で直します
 
 ### レビューの指摘への対応（[REVIEW.md](REVIEW.md)）
