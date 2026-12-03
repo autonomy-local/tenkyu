@@ -1,6 +1,9 @@
 // Tenkyu の配備先（Cloudflare）の構成。
 // D1 データベース、Worker の設定・バインディング・秘密の値・Cron・非公開設定を宣言する（Issue #57, #63）。
 // Cloudflare Access（ポリシー・管理ホスト名）は #81 で足す。
+import * as crypto from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import * as cloudflare from "@pulumi/cloudflare";
 import * as pulumi from "@pulumi/pulumi";
 import { setupAccessApp, setupAdminDomain } from "./access";
@@ -24,6 +27,12 @@ const accessTeamDomain = config.get("accessTeamDomain");
 const access = setupAccessApp({ accountId, config });
 const adminHost = access.adminHost;
 const accessAud = access.accessAppAud ?? config.get("accessAud");
+const workerBundlePath = path.resolve(
+  __dirname,
+  config.get("workerBundlePath") ?? "../../dist/worker/index.js",
+);
+const allowPlaceholderWorker =
+  config.getBoolean("allowPlaceholderWorker") ?? false;
 
 const db = new cloudflare.D1Database(
   "tenkyu-db",
@@ -101,22 +110,41 @@ for (const [bindingName, configKey] of secretBindings) {
   }
 }
 
-// アプリケーションの本体コードは wrangler deploy で配備するため、content 系の差分は無視する
-const worker = new cloudflare.WorkersScript(
-  "tenkyu-worker",
-  {
-    accountId,
-    scriptName: workerName,
-    mainModule: "index.js",
-    content:
-      "export default { fetch() { return new Response('not deployed yet', { status: 503 }); } };",
-    compatibilityDate,
-    bindings,
-  },
-  {
-    ignoreChanges: ["content", "contentFile", "contentSha256", "etag"],
-  },
-);
+// 設定変更時に 503 の仮コードで本体を上書きしないよう、ビルド済みの Worker バンドルを使う。
+// 初回作成時などバンドルがない場合は、allowPlaceholderWorker=true を明示したときのみ仮コードを許可する。
+const resolveWorkerCode = (): {
+  content?: string;
+  contentFile?: string;
+  contentSha256?: string;
+} => {
+  if (fs.existsSync(workerBundlePath)) {
+    const bytes = fs.readFileSync(workerBundlePath);
+    return {
+      contentFile: workerBundlePath,
+      contentSha256: crypto.createHash("sha256").update(bytes).digest("hex"),
+    };
+  }
+  if (allowPlaceholderWorker) {
+    return {
+      content:
+        "export default { fetch() { return new Response('not deployed yet', { status: 503 }); } };",
+    };
+  }
+  throw new Error(
+    `Worker のビルド済みバンドル (${workerBundlePath}) が見つかりません。先に \`npx wrangler deploy --dry-run --outdir dist/worker\` を実行してください（初回プレビューのみ allowPlaceholderWorker: true で仮コードを使えます）。`,
+  );
+};
+
+const worker = new cloudflare.WorkersScript("tenkyu-worker", {
+  accountId,
+  scriptName: workerName,
+  mainModule: path.basename(workerBundlePath),
+  ...resolveWorkerCode(),
+  compatibilityDate,
+  keepAssets: true,
+  keepBindings: ["assets"],
+  bindings,
+});
 
 // 内部専用（workers.dev およびプレビュー URL を無効化。ADR 0001、.tours/infra.tour）
 new cloudflare.WorkersScriptSubdomain("tenkyu-worker-subdomain", {
@@ -140,7 +168,6 @@ const adminDomain = setupAdminDomain({
   adminHost,
   service: worker.scriptName,
 });
-
 // wrangler.toml の database_id に入れる値
 export const d1DatabaseId = db.id;
 export const d1DatabaseName = db.name;

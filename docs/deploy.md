@@ -63,11 +63,13 @@ fork した人が同じ構成を自分の Cloudflare アカウントに立てら
    | `ledgerServiceName` | Mizucho Worker への Service Binding 名（`LEDGER`） | なし |
 
 5. 秘密の値を暗号化して設定する（下の「秘密の値」の手順に従い `pulumi config set --secret` で入れる）
-6. 差分を見る：リポジトリの根で `just infra-preview cloudflare dev`。`D1Database` と `WorkersScript` などの差分が出ることを確かめる
-7. 作る：`just infra-up cloudflare dev`。出力の `d1DatabaseId` を `wrangler.toml` の `database_id` に入れ、マイグレーションは wrangler で当てる（`wrangler d1 migrations apply tenkyu-db --remote`）
-8. 呼ぶ側のサービス（`engawa`、`bunko` 等）では、出力された `workerScriptName`（既定 `tenkyu`）に対して Service Binding（例：`binding = "AUTH"`, `service = "tenkyu"`）を設定する
+6. Worker 本体をビルドする：Pulumi の更新で本体コードが仮コードで上書きされないよう、事前に `npx wrangler deploy --dry-run --outdir dist/worker` でバンドルを作る（初回のプレビューのみ `allowPlaceholderWorker: true` でも可）
+7. 差分を見る：リポジトリの根で `just infra-preview cloudflare dev`。`D1Database` と `WorkersScript` などの差分が出ることを確かめる
+8. 作る：`just infra-up cloudflare dev`。出力の `d1DatabaseId` を `wrangler.toml` の `database_id` に入れ、マイグレーションは wrangler で当てる（`wrangler d1 migrations apply tenkyu-db --remote`）
+9. 通常のコード配備（`wrangler`）：Pulumi で設定した `MAILER`・`MAIL_FROM`・`LEDGER`・秘密の値を消さないよう、**`npx wrangler deploy --keep-vars`** で配備する
+10. 呼ぶ側のサービス（`engawa`、`bunko` 等）では、出力された `workerScriptName`（既定 `tenkyu`）に対して Service Binding（例：`binding = "AUTH"`, `service = "tenkyu"`）を設定する
 
-D1 には `protect` を付けています。消すときは `index.ts` の `protect` を外してから `pulumi destroy` します。Worker の本体コードは `wrangler deploy` で配備するため、`WorkersScript` の `content` は `ignoreChanges` にしています。型の検査は `just infra-typecheck` です。
+D1 には `protect` を付けています。消すときは `index.ts` の `protect` を外してから `pulumi destroy` します。`WorkersScript` は `keepAssets: true` と `keepBindings: ["assets"]` を指定し、Pulumi 更新時も `ASSETS` の配備を保持します。型の検査は `just infra-typecheck` です。
 
 ### 秘密の値
 
@@ -99,12 +101,25 @@ pulumi config set --secret resendApiKey "<Resend API キー>" --stack dev
 | `SIGNING_KEY_JWK` | 今の版の秘密鍵（P-256 の JWK。`kid` に版の名前を入れる） | 署名と検証 |
 | `SIGNING_KEY_JWK_PREVIOUS` | 前の版の鍵（任意。秘密鍵でも公開鍵でもよい） | 検証だけ |
 
-入れ替えの手順：
+入れ替えの手順（Pulumi 管理中）：
+
+`infra/cloudflare/index.ts` が `signingKeyJwk` と `signingKeyJwkPrevious` を Worker に反映するため、鍵の入れ替えは Pulumi のスタック設定で更新します（`wrangler secret put` だけで替えると、次の Pulumi 更新時に古い鍵に戻ります）。
 
 1. 新しい鍵を作り、`kid` に新しい版の名前（例：`2026-12-v2`）を入れる
-2. 今の `SIGNING_KEY_JWK` の値を `SIGNING_KEY_JWK_PREVIOUS` に入れる（`wrangler secret put SIGNING_KEY_JWK_PREVIOUS`）
-3. 新しい鍵を `SIGNING_KEY_JWK` に入れる（`wrangler secret put SIGNING_KEY_JWK`）。ここから署名は新しい版になり、前の版で署名したものも検証できる
-4. 前の版で署名したものの期限がすべて切れたら、`SIGNING_KEY_JWK_PREVIOUS` を消す（`wrangler secret delete SIGNING_KEY_JWK_PREVIOUS`）
+2. 今の鍵 A を `signingKeyJwkPrevious` に、新しい鍵 B を `signingKeyJwk` に入れて Pulumi を更新する：
+   ```sh
+   cd infra/cloudflare
+   pulumi config set --secret signingKeyJwkPrevious "<今の鍵 A の JWK>" --stack <スタック名>
+   pulumi config set --secret signingKeyJwk "<新しい鍵 B の JWK>" --stack <スタック名>
+   just infra-up cloudflare <スタック名>
+   ```
+   ここから署名は新しい版 B になり、前の版 A で署名したものも検証できる
+3. 前の版 A で署名したものの期限がすべて切れたら、`signingKeyJwkPrevious` を消して Pulumi を再度更新する：
+   ```sh
+   cd infra/cloudflare
+   pulumi config rm signingKeyJwkPrevious --stack <スタック名>
+   just infra-up cloudflare <スタック名>
+   ```
 
 2つの値の `kid` が同じだと、Worker は起動の時に失敗します。
 
