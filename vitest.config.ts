@@ -1,10 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import {
-  cloudflareTest,
-  readD1Migrations,
-} from "@cloudflare/vitest-pool-workers";
+import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
 // NixOS 等で MINIFLARE_WORKERD_PATH が未設定の場合、npm の workerd を実行可能にする互換設定
@@ -51,6 +48,7 @@ export default defineConfig({
       wrangler: { configPath: "./wrangler.toml" },
       // migrations/ を読み、テストの前に test/apply-migrations.ts で手元の D1 に当てる
       miniflare: {
+        compatibilityFlags: ["webcrypto_modern_algorithms"],
         bindings: {
           TEST_MIGRATIONS: await readD1Migrations(
             join(process.cwd(), "migrations"),
@@ -60,7 +58,7 @@ export default defineConfig({
           MAILER: "memory",
         },
         // 結合テスト：仮のサービスの Worker を並べて立て、Service Binding で Tenkyu を呼ばせる。
-        // テストの中の Tenkyu は「vitest-pool-workers-runner-<test.name>」という名前で立つので、その名前に結ぶ
+        // テストの中の Tenkyu は「vitest-plugin-runner-<test.name>」という名前で立つので、その名前に結ぶ
         // 仮の台帳（test/fixtures/ledger/）も同じく並べて立て、Tenkyu から LEDGER で呼ぶ
         serviceBindings: {
           SERVICE: "fixture-service",
@@ -72,7 +70,7 @@ export default defineConfig({
             modules: true,
             scriptPath: "./test/fixtures/service/index.js",
             compatibilityDate: "2024-04-05",
-            serviceBindings: { TENKYU: "vitest-pool-workers-runner-tenkyu" },
+            serviceBindings: { TENKYU: "vitest-plugin-runner-tenkyu" },
           },
           {
             name: "fixture-ledger",

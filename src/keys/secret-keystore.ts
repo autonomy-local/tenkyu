@@ -1,19 +1,18 @@
 import type { KeyStore, PublicJwk } from "./keystore";
 
-/** 秘密の値（`SIGNING_KEY_JWK`）に入れる、秘密鍵の JWK */
+/** 秘密の値（`SIGNING_KEY_JWK`）に入れる、秘密鍵の JWK（RFC 9964） */
 type PrivateJwk = {
-  kty: "EC";
-  crv: "P-256";
-  x: string;
-  y: string;
-  d: string;
+  kty: "AKP";
+  alg: "ML-DSA-87";
+  pub: string;
+  priv: string;
   kid: string;
 };
 
-const ALGORITHM = { name: "ECDSA", namedCurve: "P-256" } as const;
+const ALGORITHM = { name: "ML-DSA-87" } as const;
 
-/** 前の版に入れる公開鍵の部分（秘密鍵の JWK を入れてもよい。d は使わない） */
-type PublicPart = Omit<PrivateJwk, "d">;
+/** 前の版に入れる公開鍵の部分（秘密鍵の JWK を入れてもよい。priv は使わない） */
+type PublicPart = Omit<PrivateJwk, "priv">;
 
 const readJwk = (json: string, name: string): Partial<PrivateJwk> => {
   let value: unknown;
@@ -27,10 +26,10 @@ const readJwk = (json: string, name: string): Partial<PrivateJwk> => {
 };
 
 const isPublicPart = (jwk: Partial<PrivateJwk>): jwk is PublicPart =>
-  jwk.kty === "EC" &&
-  jwk.crv === "P-256" &&
-  typeof jwk.x === "string" &&
-  typeof jwk.y === "string" &&
+  jwk.kty === "AKP" &&
+  jwk.alg === "ML-DSA-87" &&
+  typeof jwk.pub === "string" &&
+  jwk.pub !== "" &&
   typeof jwk.kid === "string" &&
   jwk.kid !== "";
 
@@ -38,32 +37,37 @@ const parsePrivateJwk = (json: string): PrivateJwk => {
   const jwk = readJwk(json, "SIGNING_KEY_JWK");
   if (
     !isPublicPart(jwk) ||
-    typeof (jwk as Partial<PrivateJwk>).d !== "string"
+    typeof (jwk as Partial<PrivateJwk>).priv !== "string" ||
+    (jwk as Partial<PrivateJwk>).priv === ""
   ) {
     throw new Error(
-      "SIGNING_KEY_JWK は kid 付きの P-256 の秘密鍵の JWK にしてください",
+      "SIGNING_KEY_JWK は kid 付きの ML-DSA-87 の秘密鍵の JWK にしてください",
     );
   }
-  return jwk as PrivateJwk;
+  return {
+    kty: jwk.kty,
+    alg: jwk.alg,
+    pub: jwk.pub,
+    priv: (jwk as PrivateJwk).priv,
+    kid: jwk.kid,
+  };
 };
 
 const parsePreviousJwk = (json: string): PublicPart => {
   const jwk = readJwk(json, "SIGNING_KEY_JWK_PREVIOUS");
   if (!isPublicPart(jwk)) {
     throw new Error(
-      "SIGNING_KEY_JWK_PREVIOUS は kid 付きの P-256 の JWK にしてください",
+      "SIGNING_KEY_JWK_PREVIOUS は kid 付きの ML-DSA-87 の JWK にしてください",
     );
   }
-  return { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y, kid: jwk.kid };
+  return { kty: jwk.kty, alg: jwk.alg, pub: jwk.pub, kid: jwk.kid };
 };
 
 const toPublicJwk = (jwk: PublicPart): PublicJwk => ({
-  kty: "EC",
-  crv: "P-256",
-  x: jwk.x,
-  y: jwk.y,
+  kty: "AKP",
+  alg: "ML-DSA-87",
+  pub: jwk.pub,
   kid: jwk.kid,
-  alg: "ES256",
   use: "sig",
 });
 
@@ -73,7 +77,7 @@ const toPublicJwk = (jwk: PublicPart): PublicJwk => ({
  * 署名はいつも今の版（`SIGNING_KEY_JWK`）で行う。
  */
 export class SecretKeyStore implements KeyStore {
-  readonly algorithm = "ES256" as const;
+  readonly algorithm = "ML-DSA-87" as const;
   private readonly jwk: PrivateJwk;
   private readonly previous?: PublicPart;
   private signingKey?: Promise<CryptoKey>;
@@ -109,13 +113,18 @@ export class SecretKeyStore implements KeyStore {
   async sign(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
     this.signingKey ??= crypto.subtle.importKey(
       "jwk",
-      { kty: "EC", crv: "P-256", x: this.jwk.x, y: this.jwk.y, d: this.jwk.d },
+      {
+        kty: "AKP",
+        alg: "ML-DSA-87",
+        pub: this.jwk.pub,
+        priv: this.jwk.priv,
+      } as unknown as JsonWebKey,
       ALGORITHM,
       false,
       ["sign"],
     );
     const signature = await crypto.subtle.sign(
-      { name: "ECDSA", hash: "SHA-256" },
+      ALGORITHM,
       await this.signingKey,
       data,
     );
@@ -143,18 +152,13 @@ export class SecretKeyStore implements KeyStore {
     if (!key) {
       key = crypto.subtle.importKey(
         "jwk",
-        { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y },
+        { kty: "AKP", alg: "ML-DSA-87", pub: jwk.pub } as unknown as JsonWebKey,
         ALGORITHM,
         false,
         ["verify"],
       );
       this.verifyKeys.set(kid, key);
     }
-    return crypto.subtle.verify(
-      { name: "ECDSA", hash: "SHA-256" },
-      await key,
-      signature,
-      data,
-    );
+    return crypto.subtle.verify(ALGORITHM, await key, signature, data);
   }
 }

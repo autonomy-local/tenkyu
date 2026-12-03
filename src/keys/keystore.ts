@@ -3,17 +3,15 @@
  * 鍵の置き場所に固有の項目は持たない。
  */
 
-/** 署名の方式。今は ES256（P-256、SHA-256）だけ */
-export type SigningAlgorithm = "ES256";
+/** 署名の方式。今は ML-DSA-87 だけ（後で方式を足せるよう alg で分ける） */
+export type SigningAlgorithm = PublicJwk["alg"];
 
-/** 公開鍵（JWK）。秘密の部分（`d`）は持たない */
+/** 公開鍵（JWK）。秘密の部分（`priv` など）は持たない */
 export type PublicJwk = {
-  kty: "EC";
-  crv: "P-256";
-  x: string;
-  y: string;
+  kty: "AKP";
+  alg: "ML-DSA-87";
+  pub: string;
   kid: string;
-  alg: SigningAlgorithm;
   use: "sig";
 };
 
@@ -22,7 +20,7 @@ export interface KeyStore {
   readonly algorithm: SigningAlgorithm;
   /** 今使っている鍵の版（JWS の `kid`） */
   keyVersion(): Promise<string>;
-  /** データに署名する。署名は JWS の形（r‖s の64バイト） */
+  /** データに署名する。署名は ML-DSA-87 の 4,627 バイト */
   sign(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>>;
   /** 検証に使う公開鍵（今の版） */
   publicKey(): Promise<PublicJwk>;
