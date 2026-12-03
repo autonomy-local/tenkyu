@@ -37,3 +37,5 @@ config:
   tenkyu-cloudflare:accessTeamDomain: ""
   # 許可する運営者のメールアドレス一覧（空配列のままにし、Pulumi.<スタック名>.yaml にだけ設定する）
   tenkyu-cloudflare:adminOperators: []
+  # 障害通知の宛先メールアドレス（空のままにし、Pulumi.<スタック名>.yaml にだけ設定する）
+  tenkyu-cloudflare:alertEmail: ""

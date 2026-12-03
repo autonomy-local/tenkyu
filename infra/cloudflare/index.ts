@@ -7,6 +7,7 @@ import * as path from "node:path";
 import * as cloudflare from "@pulumi/cloudflare";
 import * as pulumi from "@pulumi/pulumi";
 import { setupAccessApp, setupAdminDomain } from "./access";
+import { setupMonitoring } from "./monitoring";
 
 const config = new pulumi.Config();
 
@@ -178,3 +179,7 @@ export const adminHostname = adminHost;
 export const accessAppAud = access.accessAppAud;
 export const accessPolicyId = access.accessPolicyId;
 export const adminDomainId = adminDomain.adminDomainId;
+
+// エラー監視・通知（#65）
+const monitoring = setupMonitoring({ accountId, config });
+export const notificationPolicyId = monitoring.notificationPolicyId;
