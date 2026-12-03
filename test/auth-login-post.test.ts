@@ -27,6 +27,7 @@ const post = (
   path: string,
   fields: Record<string, string>,
   cookieToken: string | null = TOKEN,
+  extraHeaders: Record<string, string> = {},
 ) =>
   buildApp().request(
     `https://example.com${path}`,
@@ -37,14 +38,24 @@ const post = (
         ...(cookieToken
           ? { Cookie: `${CSRF_COOKIE_NAME}=${cookieToken}` }
           : {}),
+        ...extraHeaders,
       },
       body: new URLSearchParams(fields).toString(),
     },
     { ...env, EMAIL_HASH_KEY: HASH_KEY },
   );
 
-const postLogin = (email: string, cookieToken: string | null = TOKEN) =>
-  post("/auth/login", { [CSRF_FIELD_NAME]: TOKEN, email }, cookieToken);
+const postLogin = (
+  email: string,
+  cookieToken: string | null = TOKEN,
+  extraHeaders: Record<string, string> = {},
+) =>
+  post(
+    "/auth/login",
+    { [CSRF_FIELD_NAME]: TOKEN, email },
+    cookieToken,
+    extraHeaders,
+  );
 
 beforeEach(async () => {
   mail = new MemoryMailSender();
@@ -123,6 +134,38 @@ describe("POST /auth/login", () => {
       expect(mail.sent).toHaveLength(0);
     },
   );
+
+  it("同じ IP から上限を超えて POST /auth/login に確認コードの発行を要求した場合は、システムは 429 を返し確認コードを発行しない", async () => {
+    const ip = "203.0.113.10";
+    for (let i = 0; i < 10; i++) {
+      const res = await postLogin(`user${i}@example.org`, TOKEN, {
+        "CF-Connecting-IP": ip,
+      });
+      expect(res.status).toBe(303);
+    }
+    expect(mail.sent).toHaveLength(10);
+
+    // 上限（10回/60秒）を超えた 11 回目は別宛先でも 429 となり、コードを発行・送信しない
+    const blocked = await postLogin("user10@example.org", TOKEN, {
+      "CF-Connecting-IP": ip,
+    });
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("Cache-Control")).toBe("no-store");
+    expect(await blocked.text()).toContain("続けて送ることはできません");
+    expect(mail.sent).toHaveLength(10);
+
+    const row = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM email_codes",
+    ).first<{ n: number }>();
+    expect(row?.n).toBe(10);
+
+    // 別の IP からの要求は影響を受けず発行できる
+    const otherIp = await postLogin("other@example.org", TOKEN, {
+      "CF-Connecting-IP": "203.0.113.11",
+    });
+    expect(otherIp.status).toBe(303);
+    expect(mail.sent).toHaveLength(11);
+  });
 });
 
 describe("GET /auth/code", () => {

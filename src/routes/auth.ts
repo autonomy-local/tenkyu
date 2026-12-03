@@ -43,6 +43,8 @@ type AuthEnv = {
       FIREBASE_ENABLED?: string;
       /** Firebase のプロジェクト ID。ID トークンの aud / iss の照合に使う */
       FIREBASE_PROJECT_ID?: string;
+      /** 確認コード発行（POST /auth/login）の同一 IP からのレートリミット（#258） */
+      LOGIN_IP_RATE_LIMITER?: RateLimit;
     };
   Variables: {
     /** 送信の中身。前で入れてあればそれを使い、なければ設定の `MAILER` から選ぶ（テストで差し替える口） */
@@ -131,6 +133,19 @@ auth.post("/login", csrfProtection(), async (c) => {
   }
 
   const hashKey = requireHashKey(c.env.EMAIL_HASH_KEY);
+
+  const clientIp = c.req.header("cf-connecting-ip")?.trim();
+  if (clientIp && c.env.LOGIN_IP_RATE_LIMITER) {
+    const { success } = await c.env.LOGIN_IP_RATE_LIMITER.limit({
+      key: `login:${clientIp}`,
+    });
+    if (!success) {
+      return retry(
+        "確認のコードを続けて送ることはできません。しばらく待ってからもう一度お試しください。",
+        429,
+      );
+    }
+  }
 
   const result = await issueCode(email, {
     db: c.env.DB,
