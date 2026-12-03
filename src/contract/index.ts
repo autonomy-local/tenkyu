@@ -14,7 +14,7 @@ export type ContractVersion = typeof CONTRACT_VERSION;
 export const VERIFY_RESULT_CACHE_TTL_SECONDS = 60;
 
 /** 認証の手段（`amr`）。 */
-export type AuthMethod = "email_code" | "passkey" | "firebase";
+export type AuthMethod = "email_code" | "firebase";
 
 /** 検証の失敗の種類（docs/contract.md の2）。 */
 export const VERIFY_FAILURE_REASONS = [

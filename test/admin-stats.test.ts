@@ -62,7 +62,7 @@ describe("GET /admin/api/stats/firebase-only", () => {
     expect(await res.json()).toEqual({ count: 0 });
   });
 
-  it("Firebase だけの主体を数え、メールやパスキーもある主体は数えない", async () => {
+  it("Firebase だけの主体を数え、メールもある主体は数えない", async () => {
     const opts = { now: () => NOW };
     // p-1: Firebase のみ（数える）
     await link(env.DB, "p-1", "firebase", "uid-1", opts);
@@ -75,9 +75,15 @@ describe("GET /admin/api/stats/firebase-only", () => {
       await hashCode("p2@example.org", KEY),
       opts,
     );
-    // p-3: Firebase + パスキー（数えない）
+    // p-3: Firebase + 別の識別子（email_code。数えない）
     await link(env.DB, "p-3", "firebase", "uid-3", opts);
-    await link(env.DB, "p-3", "passkey", "cred-3", opts);
+    await link(
+      env.DB,
+      "p-3",
+      "email_code",
+      await hashCode("p3@example.org", KEY),
+      opts,
+    );
     // p-4: メールのみ（数えない）
     await link(
       env.DB,
@@ -114,11 +120,17 @@ describe("GET /admin/api/stats/firebase-only", () => {
     if (!fbLink.ok) throw new Error("unexpected link failure");
     await disable(env.DB, fbLink.id, opts);
 
-    // p-3: Firebase 無効化済み + パスキー有効 -> 数えない
+    // p-3: Firebase 無効化済み + メール有効 -> 数えない
     const fbLink3 = await link(env.DB, "p-3", "firebase", "uid-3", opts);
     if (!fbLink3.ok) throw new Error("unexpected link failure");
     await disable(env.DB, fbLink3.id, opts);
-    await link(env.DB, "p-3", "passkey", "cred-3", opts);
+    await link(
+      env.DB,
+      "p-3",
+      "email_code",
+      await hashCode("p3-active@example.org", KEY),
+      opts,
+    );
 
     const res = await getFirebaseOnlyStats();
     expect(res.status).toBe(200);

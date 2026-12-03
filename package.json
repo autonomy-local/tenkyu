@@ -5,15 +5,14 @@
   "type": "module",
   "scripts": {
     "build": "vite build admin-ui",
-    "build:ui": "vite build --config vite.ui.config.ts && vite build --config vite.ui-client.config.ts && biome format --write src/ui/generated",
+    "build:ui": "vite build --config vite.ui.config.ts && biome format --write src/ui/generated",
     "dev": "vite admin-ui",
     "lint": "biome lint",
     "postinstall": "node scripts/patch-workerd.mjs",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit && tsc --project tsconfig.ui-client.json --noEmit && tsc --project admin-ui/tsconfig.json --noEmit"
+    "typecheck": "tsc --noEmit && tsc --project admin-ui/tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@simplewebauthn/server": "^14.1.0",
     "@solidjs/web": "^2.0.3",
     "hono": "^4.7.2",
     "jose": "^6.2.18",

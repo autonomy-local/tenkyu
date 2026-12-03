@@ -14,29 +14,12 @@ import { MemoryMailSender } from "../src/mail/memory";
 import { SessionStore } from "../src/sessions/store";
 import { hashCode } from "../src/verifiers/email-code/code";
 import { issueCode } from "../src/verifiers/email-code/issue";
-import {
-  createAuthenticationOptions,
-  verifyAuthentication,
-} from "../src/verifiers/passkey/authenticate";
-import {
-  createRegistrationOptions,
-  type RelyingParty,
-  verifyRegistration,
-} from "../src/verifiers/passkey/register";
-import { createFakeAuthenticator } from "./fakes/authenticator";
 
 const TEAM = "https://example.cloudflareaccess.com";
 const AUD = "aud-tag-1";
 const ADMIN_HOST = "admin.tenkyu.example";
 const HASH_KEY = "test-hash-key";
 const NOW = 1_700_000_000;
-
-const RP: RelyingParty = {
-  id: "tenkyu.example.jp",
-  name: "Tenkyu",
-  origins: ["https://tenkyu.example.jp"],
-};
-const ORIGIN = "https://tenkyu.example.jp";
 
 let token: string;
 let foreignToken: string;
@@ -83,8 +66,6 @@ const del = (sub: string, jwt = token) =>
 
 beforeEach(async () => {
   await env.DB.batch([
-    env.DB.prepare("DELETE FROM passkey_challenges"),
-    env.DB.prepare("DELETE FROM passkeys"),
     env.DB.prepare("DELETE FROM identities"),
     env.DB.prepare("DELETE FROM email_codes"),
     env.DB.prepare("DELETE FROM sessions"),
@@ -106,7 +87,7 @@ describe("POST /admin/api/principals/:id/delete", () => {
     expect(await findPrincipalId(env.DB, "email_code", "hash-1")).toBe("p-1");
   });
 
-  it("削除のあと、その主体のメールアドレスとパスキーとセッションが D1 に残らない", async () => {
+  it("削除のあと、その主体のメールアドレスとセッションが D1 に残らない", async () => {
     const emailHash = await hashCode("alice@example.org", HASH_KEY);
     await link(env.DB, "p-1", "email_code", emailHash, { now: () => NOW });
     await issueCode("alice@example.org", {
@@ -116,34 +97,11 @@ describe("POST /admin/api/principals/:id/delete", () => {
       now: () => NOW,
     });
 
-    const auth = await createFakeAuthenticator();
-    const regOpts = await createRegistrationOptions({
-      db: env.DB,
-      rp: RP,
-      principalId: "p-1",
-      userName: "alice",
-      now: () => NOW,
-    });
-    const regRes = await auth.register({
-      challenge: regOpts.challenge,
-      origin: ORIGIN,
-      rpId: RP.id,
-    });
-    const reg = await verifyRegistration({
-      db: env.DB,
-      rp: RP,
-      principalId: "p-1",
-      response: regRes,
-      name: "PC",
-      now: () => NOW,
-    });
-    expect(reg.ok).toBe(true);
-
     const store = new SessionStore(env.DB, { now: () => NOW });
     await store.create({
       sub: "p-1",
       service: "engawa",
-      amr: "passkey",
+      amr: "email_code",
       authTime: NOW,
       ttlSeconds: 3600,
     });
@@ -156,26 +114,20 @@ describe("POST /admin/api/principals/:id/delete", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       deleted: true,
-      identities: 2,
+      identities: 1,
       sessions: 1,
-      passkeys: 1,
       emailCodes: 1,
       authEvents: 1,
       principalProfiles: 0,
     });
 
-    // メールアドレスとパスキーが D1 に残らない
+    // メールアドレスが D1 に残らない
     const identities = await env.DB.prepare(
       "SELECT sub, provider_subject FROM identities WHERE sub = 'p-1' OR provider_subject = ?",
     )
       .bind(emailHash)
       .all();
     expect(identities.results).toEqual([]);
-
-    const passkeys = await env.DB.prepare(
-      "SELECT id FROM passkeys WHERE sub = 'p-1'",
-    ).all();
-    expect(passkeys.results).toEqual([]);
 
     const emailCodes = await env.DB.prepare(
       "SELECT id FROM email_codes WHERE destination_hash = ?",
@@ -203,38 +155,15 @@ describe("POST /admin/api/principals/:id/delete", () => {
     );
   });
 
-  it("削除のあと、その主体でログインできない（パスキー認証・既存セッション・メールアドレス照合が通らない）", async () => {
+  it("削除のあと、その主体でログインできない（既存セッション・メールアドレス照合が通らない）", async () => {
     const emailHash = await hashCode("alice@example.org", HASH_KEY);
     await link(env.DB, "p-1", "email_code", emailHash, { now: () => NOW });
-
-    const auth = await createFakeAuthenticator();
-    const regOpts = await createRegistrationOptions({
-      db: env.DB,
-      rp: RP,
-      principalId: "p-1",
-      userName: "alice",
-      now: () => NOW,
-    });
-    const regRes = await auth.register({
-      challenge: regOpts.challenge,
-      origin: ORIGIN,
-      rpId: RP.id,
-    });
-    const reg = await verifyRegistration({
-      db: env.DB,
-      rp: RP,
-      principalId: "p-1",
-      response: regRes,
-      name: "PC",
-      now: () => NOW,
-    });
-    expect(reg.ok).toBe(true);
 
     const store = new SessionStore(env.DB, { now: () => NOW });
     const session = await store.create({
       sub: "p-1",
       service: "engawa",
-      amr: "passkey",
+      amr: "email_code",
       authTime: NOW,
       ttlSeconds: 3600,
     });
@@ -252,28 +181,6 @@ describe("POST /admin/api/principals/:id/delete", () => {
       valid: false,
       reason: "unknown",
     });
-
-    // 削除後はパスキーでのログインができない
-    const authOpts = await createAuthenticationOptions({
-      db: env.DB,
-      rp: RP,
-      principalId: "p-1",
-      now: () => NOW + 20,
-    });
-    expect(authOpts.allowCredentials).toEqual([]);
-    const assertion = await auth.authenticate({
-      challenge: authOpts.challenge,
-      origin: ORIGIN,
-      rpId: RP.id,
-    });
-    const authResult = await verifyAuthentication({
-      db: env.DB,
-      rp: RP,
-      service: "engawa",
-      response: assertion,
-      now: () => NOW + 20,
-    });
-    expect(authResult).toEqual({ ok: false, reason: "verification_failed" });
 
     // 削除後はメールアドレスから元の主体が引けない
     expect(await findPrincipalId(env.DB, "email_code", emailHash)).toBeNull();
@@ -352,7 +259,6 @@ describe("POST /admin/api/principals/:id/delete", () => {
       deleted: false,
       identities: 0,
       sessions: 0,
-      passkeys: 0,
       emailCodes: 0,
       authEvents: 0,
       principalProfiles: 0,

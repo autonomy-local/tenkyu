@@ -98,7 +98,6 @@ export const purgeExpired = async (
 export type DeletePrincipalResult = {
   identities: number;
   sessions: number;
-  passkeys: number;
   emailCodes: number;
   authEvents: number;
   principalProfiles: number;
@@ -106,36 +105,28 @@ export type DeletePrincipalResult = {
 
 /**
  * 退会のとき、主体のデータを消す（docs/data-retention.md の「退会のとき」、次-8c）。
- * identities・sessions・passkeys・email_codes・principal_profiles を物理削除し、
+ * identities・sessions・email_codes・principal_profiles を物理削除し、
  * auth_events は sub を NULL にして匿名化する。
  */
 export const deletePrincipal = async (
   db: D1Database,
   sub: string,
 ): Promise<DeletePrincipalResult> => {
-  const [
-    emailCodes,
-    identities,
-    sessions,
-    passkeys,
-    authEvents,
-    principalProfiles,
-  ] = await db.batch([
-    db
-      .prepare(
-        "DELETE FROM email_codes WHERE destination_hash IN (SELECT provider_subject FROM identities WHERE sub = ? AND provider = 'email_code')",
-      )
-      .bind(sub),
-    db.prepare("DELETE FROM identities WHERE sub = ?").bind(sub),
-    db.prepare("DELETE FROM sessions WHERE sub = ?").bind(sub),
-    db.prepare("DELETE FROM passkeys WHERE sub = ?").bind(sub),
-    db.prepare("UPDATE auth_events SET sub = NULL WHERE sub = ?").bind(sub),
-    db.prepare("DELETE FROM principal_profiles WHERE sub = ?").bind(sub),
-  ]);
+  const [emailCodes, identities, sessions, authEvents, principalProfiles] =
+    await db.batch([
+      db
+        .prepare(
+          "DELETE FROM email_codes WHERE destination_hash IN (SELECT provider_subject FROM identities WHERE sub = ? AND provider = 'email_code')",
+        )
+        .bind(sub),
+      db.prepare("DELETE FROM identities WHERE sub = ?").bind(sub),
+      db.prepare("DELETE FROM sessions WHERE sub = ?").bind(sub),
+      db.prepare("UPDATE auth_events SET sub = NULL WHERE sub = ?").bind(sub),
+      db.prepare("DELETE FROM principal_profiles WHERE sub = ?").bind(sub),
+    ]);
   return {
     identities: identities.meta.changes,
     sessions: sessions.meta.changes,
-    passkeys: passkeys.meta.changes,
     emailCodes: emailCodes.meta.changes,
     authEvents: authEvents.meta.changes,
     principalProfiles: principalProfiles.meta.changes,

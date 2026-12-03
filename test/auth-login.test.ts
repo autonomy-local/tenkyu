@@ -15,23 +15,20 @@ describe("GET /auth/login", () => {
     expect(body).toMatch(/<input[^>]*name="email"[^>]*type="email"/);
   });
 
-  it("パスキーの部品のスクリプトを含み、JavaScript がない要求でも6桁のコードへ進むフォームが返る", async () => {
+  it("JavaScript スクリプトを含まず、6桁のコードへ進むフォームが返る", async () => {
     const body = await (await fetchLogin()).text();
-    expect(body).toContain('id="passkey-login"');
-    expect(body).toContain('<script type="module">');
-    expect(body).toContain("PublicKeyCredential");
+    expect(body.toLowerCase()).not.toContain("<script");
     expect(body).toContain('<form method="post" action="/auth/login">');
     expect(body).toMatch(/<input[^>]*name="email"[^>]*type="email"/);
     expect(body).toContain("確認のコードを送る");
   });
 
-  it("パスキーの部品のスクリプトが /auth/login 以外の画面に読み込まれない", async () => {
+  it("ほかの認証画面にもスクリプトが読み込まれない", async () => {
     for (const path of ["/auth/code", "/auth/logout"]) {
       const response = await SELF.fetch(`https://example.com${path}`);
       expect(response.status).toBe(200);
       const body = await response.text();
       expect(body.toLowerCase()).not.toContain("<script");
-      expect(body).not.toContain("passkey-login");
     }
   });
 
