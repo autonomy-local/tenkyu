@@ -3,6 +3,7 @@
 // Cloudflare Access（ポリシー・管理ホスト名）は #81 で足す。
 import * as cloudflare from "@pulumi/cloudflare";
 import * as pulumi from "@pulumi/pulumi";
+import { setupAccessApp, setupAdminDomain } from "./access";
 
 const config = new pulumi.Config();
 
@@ -19,9 +20,10 @@ const firebaseEnabled = config.get("firebaseEnabled") ?? "false";
 const mailer = config.get("mailer") ?? "resend";
 const mailFrom = config.get("mailFrom");
 const ledgerServiceName = config.get("ledgerServiceName");
-const adminHost = config.get("adminHost");
 const accessTeamDomain = config.get("accessTeamDomain");
-const accessAud = config.get("accessAud");
+const access = setupAccessApp({ accountId, config });
+const adminHost = access.adminHost;
+const accessAud = access.accessAppAud ?? config.get("accessAud");
 
 const db = new cloudflare.D1Database(
   "tenkyu-db",
@@ -59,14 +61,14 @@ const bindings: pulumi.Input<cloudflare.types.input.WorkersScriptBinding>[] = [
 ];
 
 // 任意の設定値（vars）
-const optionalPlainVars: Array<[string, string | undefined]> = [
+const optionalPlainVars: Array<[string, pulumi.Input<string> | undefined]> = [
   ["MAIL_FROM", mailFrom],
   ["ADMIN_HOST", adminHost],
   ["ACCESS_TEAM_DOMAIN", accessTeamDomain],
   ["ACCESS_AUD", accessAud],
 ];
 for (const [name, text] of optionalPlainVars) {
-  if (text && text.trim() !== "") {
+  if (text !== undefined && (typeof text !== "string" || text.trim() !== "")) {
     bindings.push({ name, type: "plain_text", text });
   }
 }
@@ -131,8 +133,21 @@ new cloudflare.WorkersCronTrigger("tenkyu-worker-cron", {
   schedules: [{ cron: "30 18 * * *" }],
 });
 
+// 管理用のホスト名（Workers Custom Domain、#81）
+const adminDomain = setupAdminDomain({
+  accountId,
+  config,
+  adminHost,
+  service: worker.scriptName,
+});
+
 // wrangler.toml の database_id に入れる値
 export const d1DatabaseId = db.id;
 export const d1DatabaseName = db.name;
 // 呼ぶ側のサービス（engawa、bunko 等）が Service Binding で参照する Worker 名
 export const workerScriptName = worker.scriptName;
+// 管理用のホスト名と Access アプリの aud（#81）
+export const adminHostname = adminHost;
+export const accessAppAud = access.accessAppAud;
+export const accessPolicyId = access.accessPolicyId;
+export const adminDomainId = adminDomain.adminDomainId;
