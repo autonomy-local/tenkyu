@@ -158,11 +158,86 @@ class Gate(unittest.TestCase):
         r = [Review(AI, True, "APPROVED", "", "c2"), Review(ME, False, "COMMENTED", "ok", "c1")]
         self.assertFalse(run(files, r, [LineComment(ME, False, "db/x.sql", "c1")], commits=("c1", "c2"), commit_files=cf)[0])
 
-    def test_later_noncritical_push_keeps_human_review(self):
+    def test_later_noncritical_push_keeps_line_comment_but_requires_summary(self):
         files = ["db/x.sql", "src/a.ts"]
         cf = {"c1": ["db/x.sql"], "c2": ["src/a.ts"]}
-        r = [Review(AI, True, "APPROVED", "", "c2"), Review(ME, False, "COMMENTED", "ok", "c1")]
-        self.assertTrue(run(files, r, [LineComment(ME, False, "db/x.sql", "c1")], commits=("c1", "c2"), commit_files=cf)[0])
+        lc = [LineComment(ME, False, "db/x.sql", "c1")]
+        ai_c2 = Review(AI, True, "APPROVED", "", "c2")
+        # 総括コメントが c1 のままだと通らない（修正コミットごとに最新のコミットへの総括コメントが要る）
+        ok, lines = run(files, [ai_c2, Review(ME, False, "COMMENTED", "ok", "c1")], lc, commits=("c1", "c2"), commit_files=cf)
+        self.assertFalse(ok)
+        self.assertIn("✗ CODEOWNER の総括コメント（最新のコミット）", lines)
+        self.assertIn("✓ `db/x.sql` に CODEOWNER の行コメント", lines)
+        # c2 に総括コメントを付け直せば、db/x.sql の行コメントを付け直さずに通る
+        ok, _ = run(files, [ai_c2, Review(ME, False, "COMMENTED", "ok", "c2")], lc, commits=("c1", "c2"), commit_files=cf)
+        self.assertTrue(ok)
+
+    def test_file_scoped_rereview_keeps_untouched_critical_file(self):
+        files = ["db/x.sql", "src/auth/login.ts"]
+        cf = {"c1": ["db/x.sql", "src/auth/login.ts"], "c2": ["src/auth/login.ts"]}
+        reviews = [Review(AI, True, "APPROVED", "", "c2"), Review(ME, False, "COMMENTED", "読んだ", "c2")]
+        lc_c1 = [
+            LineComment(ME, False, "db/x.sql", "c1"),
+            LineComment(ME, False, "src/auth/login.ts", "c1"),
+        ]
+        ok, lines = run(files, reviews, lc_c1, commits=("c1", "c2"), commit_files=cf)
+        self.assertFalse(ok)
+        self.assertIn("✓ `db/x.sql` に CODEOWNER の行コメント", lines)
+        self.assertIn("✗ `src/auth/login.ts` に CODEOWNER の行コメント", lines)
+        # 直した src/auth/login.ts にだけ行コメントを付ければ通る
+        ok, _ = run(files, reviews, lc_c1 + [LineComment(ME, False, "src/auth/login.ts", "c2")],
+                      commits=("c1", "c2"), commit_files=cf)
+        self.assertTrue(ok)
+
+    def test_signal_critical_rereview_only_modified_file(self):
+        changes = [F("src/a.ts", additions=900), F("src/b.ts", additions=10)]
+        res = risk.classify(CONF, changes)
+        self.assertEqual(res.tier, "critical")
+        self.assertEqual(res.critical_files, [])
+        cf = {"c1": ["src/a.ts", "src/b.ts"], "c2": ["src/a.ts"]}
+        reviews = [Review(AI, True, "APPROVED", "", "c2"), Review(ME, False, "COMMENTED", "読んだ", "c2")]
+        lc_c1 = [LineComment(ME, False, "src/a.ts", "c1"), LineComment(ME, False, "src/b.ts", "c1")]
+        ok, lines = gate.evaluate(CONF, res, head="c2", commits=["c1", "c2"], commit_files=cf,
+                                  reviews=reviews, comments=lc_c1, codeowners=OWNERS, toured={})
+        self.assertFalse(ok)
+        self.assertIn("✗ `src/a.ts` に CODEOWNER の行コメント", lines)
+        self.assertIn("✓ `src/b.ts` に CODEOWNER の行コメント", lines)
+        ok, _ = gate.evaluate(CONF, res, head="c2", commits=["c1", "c2"], commit_files=cf,
+                              reviews=reviews, comments=lc_c1 + [LineComment(ME, False, "src/a.ts", "c2")],
+                              codeowners=OWNERS, toured={})
+        self.assertTrue(ok)
+
+    def test_escalated_rereview_only_modified_file(self):
+        files = ["docs/a.md", "docs/b.md"]
+        cf = {"c1": ["docs/a.md", "docs/b.md"], "c2": ["docs/a.md"]}
+        reviews = [Review(AI, True, "APPROVED", "", "c2"), Review("bob", False, "COMMENTED", "読んだ", "c2")]
+        lc_c1 = [LineComment("bob", False, "docs/a.md", "c1"), LineComment("bob", False, "docs/b.md", "c1")]
+        ok, lines = run(files, reviews, lc_c1, commits=("c1", "c2"), commit_files=cf, escalated=True)
+        self.assertFalse(ok)
+        self.assertIn("✗ `docs/a.md` に CODEOWNER の行コメント", lines)
+        self.assertIn("✓ `docs/b.md` に CODEOWNER の行コメント", lines)
+        ok, _ = run(files, reviews, lc_c1 + [LineComment("bob", False, "docs/a.md", "c2")],
+                      commits=("c1", "c2"), commit_files=cf, escalated=True)
+        self.assertTrue(ok)
+
+    def test_rewritten_history_requires_all_line_comments(self):
+        files = ["db/x.sql", "src/auth/login.ts"]
+        cf = {"c1_rebased": ["db/x.sql", "src/auth/login.ts"]}
+        reviews = [Review(AI, True, "APPROVED", "", "c1_rebased"), Review(ME, False, "COMMENTED", "読んだ", "c1_rebased")]
+        old_lc = [LineComment(ME, False, "db/x.sql", "c1"), LineComment(ME, False, "src/auth/login.ts", "c1")]
+        ok, lines = run(files, reviews, old_lc, commits=("c1_rebased",), commit_files=cf)
+        self.assertFalse(ok)
+        self.assertIn("✗ `db/x.sql` に CODEOWNER の行コメント", lines)
+        self.assertIn("✗ `src/auth/login.ts` に CODEOWNER の行コメント", lines)
+
+    def test_critical_ai_approval_must_be_on_head(self):
+        files = ["db/x.sql"]
+        cf = {"c1": ["db/x.sql"], "c2": ["src/a.ts"]}
+        reviews = [Review(AI, True, "APPROVED", "", "c1"), Review(ME, False, "COMMENTED", "読んだ", "c2")]
+        lc = [LineComment(ME, False, "db/x.sql", "c1")]
+        ok, lines = run(files, reviews, lc, commits=("c1", "c2"), commit_files=cf)
+        self.assertFalse(ok)
+        self.assertIn(f"✗ AI のレビュー（{AI}）の承認", lines)
 
     def test_reused_login_does_not_count(self):
         files = ["db/x.sql"]

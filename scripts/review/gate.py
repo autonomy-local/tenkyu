@@ -9,7 +9,8 @@ critical：AI の承認（ai_reviewer が coderabbit のとき）＋ CODEOWNER �
 standard：AI の承認。ai_reviewer が none なら、または AI が止まっていれば、CODEOWNER の総括コメントで代える
 light   ：なし
 
-人のコメントは、critical のファイルを最後に変えたコミット以降のものだけを数える（後から critical を変えたら付け直し）。
+行コメントは、そのファイルを最後に変えたコミット以降のものだけを数える（直していないファイルの行コメントはそのまま生きる）。
+総括コメントは、最新のコミットへのものを数える。
 """
 from __future__ import annotations
 
@@ -74,16 +75,16 @@ def evaluate(conf, result, *, head, commits, commit_files, reviews, comments, co
     if escalated and not crit:
         crit = list(result.files)  # 手で上げたときは、全部のファイルを critical として扱う
 
-    # 人のコメントを数え始めるコミット
+    # ファイルごとの行コメントを数え始めるコミット（履歴から消えたコミットは無効）
     pos = {sha: i for i, sha in enumerate(commits)}
-    cutoff = 0
+    file_cutoff = {}
     for i, sha in enumerate(commits):
-        if set(commit_files.get(sha, [])) & set(crit or result.files):
-            cutoff = i
+        for f in commit_files.get(sha, []):
+            file_cutoff[f] = i
 
-    def fresh(commit_id):
-        """そのコミットが、最後に critical のファイルを変えたコミット以降かを返す。"""
-        return commit_id in pos and pos[commit_id] >= cutoff
+    def fresh_file(commit_id, f):
+        """そのコミットが、そのファイルを最後に変えたコミット以降かを返す。"""
+        return commit_id in pos and pos[commit_id] >= file_cutoff.get(f, 0)
 
     def owners(f):
         """ファイルの担当（CODEOWNERS）を返す。"""
@@ -105,7 +106,7 @@ def evaluate(conf, result, *, head, commits, commit_files, reviews, comments, co
 
     targets = crit or list(result.files)
     summary_ok = any(
-        not r.is_bot and not is_agent_comment(r.body) and r.body.strip() and r.state in ("COMMENTED", "APPROVED") and fresh(r.commit_id)
+        not r.is_bot and not is_agent_comment(r.body) and r.body.strip() and r.state in ("COMMENTED", "APPROVED") and r.commit_id == head
         and any(can_review(r.user, f, r.trusted) for f in targets)
         for r in reviews
     )
@@ -126,7 +127,7 @@ def evaluate(conf, result, *, head, commits, commit_files, reviews, comments, co
     if ai_login:
         lines.append(("✓" if ai_ok else "✗") + f" AI のレビュー（{ai_login}）の承認")
         ok &= ai_ok
-    lines.append(("✓" if summary_ok else "✗") + " CODEOWNER の総括コメント（最新の critical の変更より後）")
+    lines.append(("✓" if summary_ok else "✗") + " CODEOWNER の総括コメント（最新のコミット）")
     ok &= summary_ok
     if s.get("require_line_comment_per_file", True):
         for f in targets:
@@ -136,7 +137,7 @@ def evaluate(conf, result, *, head, commits, commit_files, reviews, comments, co
                 continue
             hit = any(
                 not c.is_bot and not c.is_reply and not is_agent_comment(c.body)
-                and c.path == f and fresh(c.commit_id) and can_review(c.user, f, c.trusted)
+                and c.path == f and fresh_file(c.commit_id, f) and can_review(c.user, f, c.trusted)
                 for c in comments
             )
             lines.append(("✓" if hit else "✗") + f" `{f}` に CODEOWNER の行コメント")
@@ -198,7 +199,7 @@ def main():
         ok = False
         lines.append("✗ 変更の一覧を全部は取得できなかった")
     print("\n".join(lines))
-    desc = lines[0].replace("*", "") + "：" + ("そろった" if ok else "；".join(l for l in lines[1:] if l.startswith("✗") or "待って" in l)[:100])
+    desc = lines[0].replace("*", "") + "：" + ("そろった" if ok else "；".join(l for l in lines[1:] if l.startswith("✗") or "待って" in l))
     gh.post(f"/repos/{a.repo}/statuses/{head}", {
         "state": "success" if ok else "pending",
         "context": "review-gate",
