@@ -6,6 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as cloudflare from "@pulumi/cloudflare";
 import * as pulumi from "@pulumi/pulumi";
+import { setupMonitoring } from "./monitoring";
 
 const config = new pulumi.Config();
 
@@ -164,3 +165,7 @@ export const d1DatabaseId = db.id;
 export const d1DatabaseName = db.name;
 // 呼ぶ側のサービス（engawa、bunko 等）が Service Binding で参照する Worker 名
 export const workerScriptName = worker.scriptName;
+
+// エラー監視・通知（#65）
+const monitoring = setupMonitoring({ accountId, config });
+export const notificationPolicyId = monitoring.notificationPolicyId;

@@ -28,3 +28,5 @@ config:
   tenkyu-cloudflare:mailFrom: ""
   # Mizucho Worker への Service Binding 名（principalsBackend=mizucho のときに指定）
   tenkyu-cloudflare:ledgerServiceName: ""
+  # 障害通知の宛先メールアドレス（空のままにし、Pulumi.<スタック名>.yaml にだけ設定する）
+  tenkyu-cloudflare:alertEmail: ""
