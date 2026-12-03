@@ -19,7 +19,7 @@
     "solid-js": "^2.0.3"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "@cloudflare/vitest-plugin": "^1.10.2",
     "@cloudflare/workers-types": "^4.20250224.0",
     "@solidjs/vite-plugin": "^3.0.1",
     "@vanilla-extract/css": "^1.21.3",
