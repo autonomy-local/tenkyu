@@ -89,6 +89,11 @@ review-gate が success ＋ check が success → マージできる
 - 途中の push で light でなくなったら、自動マージは外れる
 - 自動マージは、プランとルールの強制に依存する（private で強制されないプランでは使えないことがある）
 
+## 画面の変更のレビュー（UI Screenshots）
+
+- `src/ui/` や `admin-ui/` を変える PR では、`UI Screenshots` ワークフローが幅 390px のスクリーンショットと基準画像との差分を自動で PR にコメントする（[ui-screenshots.md](ui-screenshots.md)）。作成者が手で画像用のブランチを作る必要はない
+- 視覚差分があっても CI は落ちない。意図した変更であれば、基準画像（`e2e/baselines/`）が同じ PR で更新されているかを確認する
+
 ## 校正
 
 - 障害・手戻りの振り返りで、`risk.yml` を直す（パターン、段階、シグナル）

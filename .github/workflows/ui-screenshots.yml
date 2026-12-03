@@ -1,0 +1,202 @@
+# 画面を変更する PR で、wrangler dev + Playwright（Nix 固定）により
+# スマートフォン幅（390px）のスクリーンショットと基準画像との差分を撮り、
+# screenshots ブランチへ上げて PR コメントに埋め込む（ADR 0011）。
+# 必須の check とは別のワークフローとし、視覚差分では CI を落とさない。
+name: UI Screenshots
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    paths:
+      - "src/ui/**"
+      - "admin-ui/**"
+      - "e2e/**"
+      - "vite.ui.config.ts"
+      - ".github/workflows/ui-screenshots.yml"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: ui-screenshots-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  capture:
+    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: 依存を入れる
+        run: nix develop .#ts --command pnpm install --frozen-lockfile
+
+      - name: 管理画面をビルドする
+        run: nix develop .#ts --command pnpm run build
+
+      - name: スクリーンショットと差分を撮る（390px）
+        run: nix develop .#ts --command pnpm run e2e:screenshots
+
+      - name: screenshots ブランチへ画像を保存する
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin screenshots >/dev/null 2>&1; then
+            git fetch origin screenshots
+            git worktree add --detach "$WORK_DIR" origin/screenshots
+            (
+              cd "$WORK_DIR"
+              git checkout -B screenshots
+            )
+          else
+            git worktree add --detach "$WORK_DIR" HEAD
+            (
+              cd "$WORK_DIR"
+              git checkout --orphan screenshots
+              git rm -rf . >/dev/null 2>&1 || true
+            )
+          fi
+
+          TARGET_DIR="$WORK_DIR/pr-${PR_NUMBER}"
+          rm -rf "$TARGET_DIR"
+          mkdir -p "$TARGET_DIR/actual" "$TARGET_DIR/diff"
+          cp -r e2e/output/actual/. "$TARGET_DIR/actual/"
+          if [ -n "$(ls -A e2e/output/diff 2>/dev/null)" ]; then
+            cp -r e2e/output/diff/. "$TARGET_DIR/diff/"
+          fi
+
+          (
+            cd "$WORK_DIR"
+            git add "pr-${PR_NUMBER}"
+            if git diff --cached --quiet; then
+              echo "画像に変更はありません"
+              exit 0
+            fi
+            git commit -m "chore(screenshots): update PR #${PR_NUMBER}"
+            for attempt in 1 2 3; do
+              if git push origin screenshots; then
+                break
+              fi
+              if [ "$attempt" -eq 3 ]; then
+                exit 1
+              fi
+              git pull --rebase origin screenshots
+            done
+          )
+
+      - name: PR にスクリーンショットのコメントを付ける
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("node:fs");
+            const prNumber = context.payload.pull_request.number;
+            const repo = `${context.repo.owner}/${context.repo.repo}`;
+            const sha = context.payload.pull_request.head.sha.slice(0, 12);
+            const report = JSON.parse(fs.readFileSync("e2e/output/report.json", "utf8"));
+            const reportMd = fs.readFileSync("e2e/output/report.md", "utf8").trim();
+
+            const marker = "<!-- ui-screenshots-comment -->";
+            const rawBase = `https://raw.githubusercontent.com/${repo}/screenshots/pr-${prNumber}`;
+
+            const imageSections = report.results.map((r) => {
+              const actualUrl = `${rawBase}/actual/${r.name}.png?t=${sha}`;
+              const lines = [
+                `### ${r.label}`,
+                "",
+                `![${r.label}](${actualUrl})`,
+              ];
+              if (r.hasDiffImage) {
+                const diffUrl = `${rawBase}/diff/${r.name}.png?t=${sha}`;
+                lines.push("", `**基準との差分（${r.diffPixels} px / ${r.diffPercent}%）**`, "", `![${r.label} 差分](${diffUrl})`);
+              }
+              return lines.join("\n");
+            });
+
+            const body = [
+              marker,
+              "## 画面のスクリーンショット（幅 390px）",
+              "",
+              "CI の `wrangler dev` + Playwright（Nix 固定）で撮影しました。視覚差分があっても CI は落としません（ADR 0011）。意図した変更であれば、基準画像の更新手順（`docs/ui-screenshots.md`）に従って `e2e/baselines/` を更新してください。",
+              "",
+              reportMd,
+              "",
+              ...imageSections,
+            ].join("\n");
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: prNumber,
+              per_page: 100,
+            });
+            const existing = comments.find((c) => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: prNumber,
+                body,
+              });
+            }
+
+  cleanup:
+    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 閉じた PR のスクリーンショットを消す
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! git ls-remote --exit-code --heads "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" screenshots >/dev/null 2>&1; then
+            exit 0
+          fi
+
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+
+          git clone --depth 1 --branch screenshots \
+            "https://x-access-token:${GH_TOKEN}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git" \
+            "$WORK_DIR"
+
+          cd "$WORK_DIR"
+          if [ ! -d "pr-${PR_NUMBER}" ]; then
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -rf "pr-${PR_NUMBER}"
+          git commit -m "chore(screenshots): clean up PR #${PR_NUMBER}"
+          for attempt in 1 2 3; do
+            if git push origin screenshots; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            git pull --rebase origin screenshots
+          done
