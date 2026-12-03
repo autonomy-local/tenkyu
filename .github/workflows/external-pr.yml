@@ -40,6 +40,9 @@ jobs:
           if [ -z "$n" ]; then
             n=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/pulls" -q '[.[] | select(.state=="open")][0].number // empty')
           fi
+          if [ -z "$n" ]; then
+            echo "::notice::HEAD_SHA=${HEAD_SHA} に対応するオープンな PR が見つからなかったため、external-pr チェックをスキップします"
+          fi
           echo "number=$n" >> "$GITHUB_OUTPUT"
       - name: 外からの PR なら案内して閉じる
         if: steps.pr.outputs.number != ''
