@@ -65,8 +65,8 @@ if [ "$PRUNE" = 1 ]; then
   done || true
 fi
 
-# 3. ルールセット（同じ名前があれば更新、なければ作る）
-for RS in .github/settings/ruleset-main.json .github/settings/ruleset-main-review-gate.json; do
+# 3. ルールセット（同じ名前があれば更新、なければ作る。先に専用ルールセットを適用し、失敗時に既存の保護を残す）
+for RS in .github/settings/ruleset-main-review-gate.json .github/settings/ruleset-main.json; do
   NAME="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["name"])' "$RS")"
   ID="$(gh api "repos/$REPO/rulesets" -q ".[] | select(.name==\"$NAME\") | .id" 2>/dev/null || true)"
   if [ -n "$ID" ]; then

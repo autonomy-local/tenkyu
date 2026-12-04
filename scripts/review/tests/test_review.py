@@ -379,8 +379,8 @@ class BypassTests(unittest.TestCase):
         import github as gh
         posted = []
         orig_get, orig_paged, orig_post = gh.get, gh.paged, gh.post
-        gh.get = lambda path: pr if path.endswith("/pulls/1") else {"statuses": statuses}
-        gh.paged = lambda _path: comments or []
+        gh.get = lambda path: pr if path.endswith("/pulls/1") else None
+        gh.paged = lambda path: statuses if path.endswith("/statuses") else (comments or [])
         gh.post = lambda path, body: posted.append((path, body))
         try:
             res = bypass.record_bypass("o/r", 1)
@@ -410,8 +410,47 @@ class BypassTests(unittest.TestCase):
 
     def test_record_bypass_idempotent(self):
         pr = {"merged": True, "head": {"sha": "abc"}, "labels": [{"name": "review:bypassed"}], "merged_by": {"login": "owner"}}
-        res, posted = self.run_record(pr, [], comments=[{"body": f"{bypass.MARK}\nalready"}])
+        res, posted = self.run_record(
+            pr, [], comments=[{"user": {"login": bypass.BOT_LOGIN}, "body": f"{bypass.MARK}\nalready"}]
+        )
         self.assertTrue(res)
+        self.assertEqual(posted, [])
+
+    def test_record_bypass_ignores_spoofed_comment(self):
+        pr = {"merged": True, "head": {"sha": "abc"}, "labels": [{"name": "review:bypassed"}], "merged_by": {"login": "owner"}}
+        res, posted = self.run_record(
+            pr,
+            [{"context": "review-gate", "state": "pending"}],
+            comments=[{"user": {"login": "outsider"}, "body": f"> {bypass.MARK}"}],
+        )
+        self.assertTrue(res)
+        self.assertEqual(len(posted), 1)
+        self.assertEqual(posted[0][0], "/repos/o/r/issues/1/comments")
+
+    def test_record_bypass_ignores_status_after_merge(self):
+        pr = {
+            "merged": True,
+            "merged_at": "2026-12-04T10:00:00Z",
+            "head": {"sha": "abc"},
+            "labels": [],
+            "merged_by": {"login": "owner"},
+        }
+        statuses = [
+            {"context": "review-gate", "state": "success", "created_at": "2026-12-04T10:00:05Z"},
+            {"context": "review-gate", "state": "pending", "created_at": "2026-12-04T09:59:50Z"},
+        ]
+        res, posted = self.run_record(pr, statuses)
+        self.assertTrue(res)
+        self.assertEqual(posted[0], ("/repos/o/r/issues/1/labels", {"labels": ["review:bypassed"]}))
+        self.assertIn("`pending`", posted[1][1]["body"])
+
+    def test_record_bypass_uses_paged_statuses(self):
+        pr = {"merged": True, "head": {"sha": "abc"}, "labels": [], "merged_by": {"login": "owner"}}
+        statuses = [{"context": f"ctx-{i}", "state": "success"} for i in range(35)] + [
+            {"context": "review-gate", "state": "success"}
+        ]
+        res, posted = self.run_record(pr, statuses)
+        self.assertFalse(res)
         self.assertEqual(posted, [])
 
 

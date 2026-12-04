@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import os
 import pathlib
 import sys
@@ -15,6 +16,23 @@ import github as gh  # noqa: E402
 
 MARK = "<!-- review-bypass -->"
 LABEL = "review:bypassed"
+BOT_LOGIN = "github-actions[bot]"
+
+
+def _parse_ts(ts: str) -> datetime:
+    """ISO 8601 形式の日時文字列をパースする。"""
+    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+
+def statuses_at_merge(statuses: list[dict], merged_at: str | None) -> list[dict]:
+    """マージ時刻より後に作成されたステータスを除外する。"""
+    if not merged_at:
+        return statuses
+    merged_dt = _parse_ts(merged_at)
+    return [
+        s for s in statuses
+        if not s.get("created_at") or _parse_ts(s["created_at"]) <= merged_dt
+    ]
 
 
 def review_gate_state(statuses: list[dict]) -> str | None:
@@ -53,8 +71,8 @@ def record_bypass(repo: str, number: int) -> bool:
         return False
 
     head = pr["head"]["sha"]
-    combined = gh.get(f"/repos/{repo}/commits/{head}/status") or {}
-    bypassed, state = is_bypassed(combined.get("statuses") or [])
+    statuses = gh.paged(f"/repos/{repo}/commits/{head}/statuses")
+    bypassed, state = is_bypassed(statuses_at_merge(statuses, pr.get("merged_at")))
     if not bypassed:
         print(f"PR #{number}：review-gate は success のため迂回なし")
         return False
@@ -65,7 +83,10 @@ def record_bypass(repo: str, number: int) -> bool:
 
     merged_by = (pr.get("merged_by") or {}).get("login") or "unknown"
     comments = gh.paged(f"/repos/{repo}/issues/{number}/comments")
-    if not any(MARK in (c.get("body") or "") for c in comments):
+    if not any(
+        MARK in (c.get("body") or "") and (c.get("user") or {}).get("login") == BOT_LOGIN
+        for c in comments
+    ):
         gh.post(f"/repos/{repo}/issues/{number}/comments", {"body": render_comment(repo, merged_by, state)})
 
     print(f"PR #{number}：review-gate 迂回を記録（merged_by={merged_by}, state={state}）")

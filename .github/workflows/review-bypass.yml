@@ -1,10 +1,11 @@
 # PR が review-gate を迂回してマージされたときに、review:bypassed ラベルとコメントを残す。
-# 既定ブランチ（main）の scripts/review/bypass.py を使って記録する。
+# workflow_run で動かし、既定ブランチ（main）の scripts/review/bypass.py を使って記録する。
 name: review-bypass
 
 on:
-  pull_request:
-    types: [closed]
+  workflow_run:
+    workflows: [review-bypass-trigger]
+    types: [completed]
 
 permissions:
   contents: read # main 側のスクリプトの取得
@@ -14,22 +15,33 @@ permissions:
 
 jobs:
   record:
-    if: >-
-      github.event.pull_request.merged == true
-      && github.event.pull_request.base.ref == github.event.repository.default_branch
+    if: github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event.repository.default_branch }}
-          persist-credentials: false
+          persist-credentials: false # 既定のブランチ（main）
           sparse-checkout: scripts/review
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
+      - name: PR の番号を探す
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+        run: |
+          # 通知元の PR を使う。fork の PR は pull_requests が空なので、コミットから探す
+          n="$RUN_PR"
+          if [ -z "$n" ]; then
+            n=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/pulls" -q '[.[] | select(.merged_at != null)][0].number // empty')
+          fi
+          echo "number=$n" >> "$GITHUB_OUTPUT"
       - name: review-gate 迂回の記録
+        if: steps.pr.outputs.number != ''
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
         run: python3 scripts/review/bypass.py --pr "$PR_NUMBER"
