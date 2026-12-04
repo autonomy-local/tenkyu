@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { SERVICE_HEADER } from "../contract";
+import { getAuthCsp } from "../csp";
 import { recordEvent } from "../events/record";
 import { findPrincipalId } from "../identities";
 import { type MailEnv, selectMailSender } from "../mail";
@@ -58,6 +59,13 @@ type AuthEnv = {
 
 /** ログインの画面の道（`/auth/*`）。 */
 export const auth = new Hono<AuthEnv>();
+
+auth.use("*", async (c, next) => {
+  await next();
+  if (c.res.headers.get("Content-Type")?.includes("text/html")) {
+    c.res.headers.set("Content-Security-Policy", await getAuthCsp());
+  }
+});
 
 /** メールアドレスとして受け付ける形。中身の正しさはコードが届くかで確かめるので、ここでは形だけを見る */
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+$/;
