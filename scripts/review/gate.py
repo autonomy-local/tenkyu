@@ -187,6 +187,9 @@ def main():
     toured = (risk.load(own) or {}).get("toured") or {} if own.exists() else {}
 
     pr, changes, commits, commit_files, reviews, comments = collect(a.repo, a.pr)
+    if pr.get("state") != "open":
+        print(f"PR #{a.pr} はオープンでないため（state={pr.get('state')}）、review-gate を投稿しません")
+        return
     head = pr["head"]["sha"]
     labels = {l["name"] for l in pr.get("labels", [])}
     result = risk.classify(conf, changes, pr.get("body") or "")

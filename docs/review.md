@@ -91,7 +91,15 @@ review-gate が success ＋ check が success → マージできる
 - 途中の push で light でなくなったら、自動マージは外れる
 - 自動マージは、プランとルールの強制に依存する（private で強制されないプランでは使えないことがある）
 
+## CODEOWNER による迂回
+
+- **迂回できる人**：リポジトリの管理者（CODEOWNER、`RepositoryRole` の admin）だけ。エージェント（Claude・Jules など）は迂回しない
+- **迂回してよい場面**：CODEOWNER が内容を確かめたうえで、関門の判定の方が実情に合っていないと判断したとき（判定の誤り、bot の不調、行コメントの付け直しの手間など）
+- **飛ばせる範囲**：`review-gate` だけ（`main-review-gate` ルールセット、`bypass_mode: pull_request`）。CI の `check`・レビューのスレッドの解決・squash のみ・一直線履歴・削除禁止は迂回できない。直接の push もできない
+- **残し方**：`review-gate` が `success` でないままマージされると、`review-bypass` ワークフローが自動で `review:bypassed` ラベルを付け、誰がマージしたかを PR にコメントする
+
 ## 校正
 
 - 障害・手戻りの振り返りで、`risk.yml` を直す（パターン、段階、シグナル）
 - light・standard で通った変更が後で問題を起こしたら、Issue に `review:` のラベルと一緒に記録する。分け方が当たっているかを後から確かめるため
+- **`review:bypassed` の見直し**：`is:pr is:merged label:review:bypassed` で一覧し、迂回した PR ごとに「判定が実情に合っていたか」「`risk.yml` や判定スクリプト（`scripts/review/`）を直す必要はないか」を後から確かめる
