@@ -41,6 +41,17 @@ def paged(path):
     return out
 
 
+def paged_commit_files(repo: str, sha: str) -> list[str]:
+    """コミットの変更ファイル一覧を Link ヘッダーの続きまでたどり、全件返す。"""
+    out, url = [], f"{API}/repos/{repo}/commits/{sha}?per_page=100"
+    while url:
+        data, h = _req("GET", url)
+        out.extend(f["filename"] for f in (data or {}).get("files", []))
+        nxt = [p for p in h.get("Link", "").split(",") if 'rel="next"' in p]
+        url = nxt[0].split(";")[0].strip()[1:-1] if nxt else None
+    return out
+
+
 def post(path, body):
     """POST して本文を返す。"""
     return _req("POST", path, body)[0]

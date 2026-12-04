@@ -231,6 +231,30 @@ class Gate(unittest.TestCase):
         self.assertIn("✗ `db/x.sql` に CODEOWNER の行コメント", lines)
         self.assertIn("✗ `src/auth/login.ts` に CODEOWNER の行コメント", lines)
 
+    def test_partial_history_rewrite_requires_all_line_comments(self):
+        files = ["db/x.sql", "src/auth/login.ts"]
+        cf = {"c1": ["db/x.sql", "src/auth/login.ts"], "c2r": ["src/auth/login.ts"]}
+        reviews = [Review(AI, True, "APPROVED", "", "c2r"), Review(ME, False, "COMMENTED", "読んだ", "c2r")]
+        # c1 で両方をレビュー後、c2 で片方だけ直してレビューし、さらに c2 を c2r へ書き換えた場合
+        lc = [
+            LineComment(ME, False, "db/x.sql", "c1"),
+            LineComment(ME, False, "src/auth/login.ts", "c2"),
+            LineComment(ME, False, "src/auth/login.ts", "c2r"),
+        ]
+        ok, lines = run(files, reviews, lc, commits=("c1", "c2r"), commit_files=cf)
+        self.assertFalse(ok)
+        self.assertIn("✗ `db/x.sql` に CODEOWNER の行コメント", lines)
+        self.assertIn("✓ `src/auth/login.ts` に CODEOWNER の行コメント", lines)
+        # 書き換え後（c2r）に全対象ファイルの行コメントを付け直せば通る
+        ok, _ = run(
+            files,
+            reviews,
+            lc + [LineComment(ME, False, "db/x.sql", "c2r")],
+            commits=("c1", "c2r"),
+            commit_files=cf,
+        )
+        self.assertTrue(ok)
+
     def test_critical_ai_approval_must_be_on_head(self):
         files = ["db/x.sql"]
         cf = {"c1": ["db/x.sql"], "c2": ["src/a.ts"]}
@@ -346,6 +370,33 @@ class Collect(unittest.TestCase):
         _, _, _, _, reviews, comments = self.collect([item], [item], {ME: "read"})
         self.assertFalse(reviews[0].trusted)
         self.assertFalse(comments[0].trusted)
+
+    def test_collect_fetches_paged_commit_files(self):
+        import github as gh
+
+        def fake_req(method, path, body=None):
+            if path.endswith("/commits/c1?per_page=100"):
+                return (
+                    {"files": [{"filename": "db/a.sql"}]},
+                    {"Link": f'<{gh.API}/repos/o/r/commits/c1?page=2>; rel="next"'},
+                )
+            if path == f"{gh.API}/repos/o/r/commits/c1?page=2":
+                return {"files": [{"filename": "db/z.sql"}]}, {}
+            return [], {}
+
+        def fake_paged(path):
+            if path.endswith("/commits"):
+                return [{"sha": "c1"}]
+            return []
+
+        with (
+            mock.patch("github.get", return_value={}),
+            mock.patch("github.paged", fake_paged),
+            mock.patch("github._req", fake_req),
+        ):
+            _, _, commits, commit_files, _, _ = gate.collect("o/r", 1)
+        self.assertEqual(commits, ["c1"])
+        self.assertEqual(commit_files, {"c1": ["db/a.sql", "db/z.sql"]})
 
     def test_unknown_permission_is_not_trusted(self):
         item = user(ME, "NONE")

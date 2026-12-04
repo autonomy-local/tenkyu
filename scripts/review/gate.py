@@ -75,16 +75,14 @@ def evaluate(conf, result, *, head, commits, commit_files, reviews, comments, co
     if escalated and not crit:
         crit = list(result.files)  # 手で上げたときは、全部のファイルを critical として扱う
 
+    targets = crit or list(result.files)
+
     # ファイルごとの行コメントを数え始めるコミット（履歴から消えたコミットは無効）
     pos = {sha: i for i, sha in enumerate(commits)}
     file_cutoff = {}
     for i, sha in enumerate(commits):
         for f in commit_files.get(sha, []):
             file_cutoff[f] = i
-
-    def fresh_file(commit_id, f):
-        """そのコミットが、そのファイルを最後に変えたコミット以降かを返す。"""
-        return commit_id in pos and pos[commit_id] >= file_cutoff.get(f, 0)
 
     def owners(f):
         """ファイルの担当（CODEOWNERS）を返す。"""
@@ -104,7 +102,28 @@ def evaluate(conf, result, *, head, commits, commit_files, reviews, comments, co
                 return False
         return True
 
-    targets = crit or list(result.files)
+    # 履歴の書き換え（force push、rebase）で前のレビューのコミットが履歴から消えた場合は、
+    # 安全側で全対象ファイルに最新コミット（head）での行コメントを求める（ADR 0009）。
+    history_rewritten = any(
+        not r.is_bot and not is_agent_comment(r.body) and r.body.strip()
+        and r.state in ("COMMENTED", "APPROVED") and r.commit_id and r.commit_id not in pos
+        and any(can_review(r.user, f, r.trusted) for f in targets)
+        for r in reviews
+    ) or any(
+        not c.is_bot and not c.is_reply and not is_agent_comment(c.body)
+        and c.path in targets and c.commit_id and c.commit_id not in pos
+        and can_review(c.user, c.path, c.trusted)
+        for c in comments
+    )
+
+    def fresh_file(commit_id, f):
+        """そのコミットが、そのファイルを最後に変えたコミット以降かを返す。"""
+        if commit_id not in pos:
+            return False
+        if history_rewritten:
+            return pos[commit_id] >= len(commits) - 1
+        return pos[commit_id] >= file_cutoff.get(f, 0)
+
     summary_ok = any(
         not r.is_bot and not is_agent_comment(r.body) and r.body.strip() and r.state in ("COMMENTED", "APPROVED") and r.commit_id == head
         and any(can_review(r.user, f, r.trusted) for f in targets)
@@ -153,7 +172,7 @@ def collect(repo, number):
     files = gh.paged(f"/repos/{repo}/pulls/{number}/files")
     changes = [risk.FileChange(f["filename"], f["status"], f["additions"], f["deletions"], f.get("patch", ""), f.get("previous_filename", "")) for f in files]
     commits = [c["sha"] for c in gh.paged(f"/repos/{repo}/pulls/{number}/commits")]
-    commit_files = {sha: [f["filename"] for f in gh.get(f"/repos/{repo}/commits/{sha}").get("files", [])] for sha in commits}
+    commit_files = {sha: gh.paged_commit_files(repo, sha) for sha in commits}
     cache = {}
     reviews = [
         Review(r["user"]["login"], r["user"]["type"] == "Bot", r["state"], r.get("body") or "", r.get("commit_id") or "",
