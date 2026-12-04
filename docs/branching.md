@@ -21,15 +21,16 @@
 
 ## main のルールセット
 
-正本は [`.github/settings/ruleset-main.json`](../.github/settings/ruleset-main.json)。`scripts/bootstrap-repo.sh` で反映する。
+正本は [`.github/settings/ruleset-main.json`](../.github/settings/ruleset-main.json)（迂回不可）と [`.github/settings/ruleset-main-review-gate.json`](../.github/settings/ruleset-main-review-gate.json)（`review-gate` のみ、管理者のみ PR マージ時に迂回可）。`scripts/bootstrap-repo.sh` で反映する。
 
-| ルール | 中身 |
-| --- | --- |
-| PR を必須 | 承認の数は 0（一人で回すため）。人のレビューは段階ごとに `review-gate` が求める。レビューのスレッドは解決してからマージ |
-| マージの方法 | squash だけ。light の PR は自動マージ |
-| 必須のチェック | CI の `check` ジョブと、`review-gate`（段階に応じたレビュー。[review.md](review.md)） |
-| 履歴 | 一直線（required linear history） |
-| 禁止 | force push、`main` の削除 |
+| ルールセット | 対象・迂回 | ルール | 中身 |
+| --- | --- | --- | --- |
+| `main` | 誰も迂回できない | PR を必須 | 承認の数は 0（一人で回すため）。レビューのスレッドは解決してからマージ |
+| `main` | 誰も迂回できない | マージの方法 | squash だけ。light の PR は自動マージ |
+| `main` | 誰も迂回できない | 必須のチェック | CI の `check` ジョブ |
+| `main` | 誰も迂回できない | 履歴 | 一直線（required linear history） |
+| `main` | 誰も迂回できない | 禁止 | force push、`main` の削除 |
+| `main-review-gate` | 管理者（admin）のみ PR マージ時（`pull_request`）に迂回可 | 必須のチェック | `review-gate`（段階に応じたレビュー。[review.md](review.md)）。直接 push は不可 |
 
 ## 未完成のコードを `main` に入れるとき
 
