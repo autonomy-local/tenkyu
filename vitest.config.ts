@@ -86,5 +86,6 @@ export default defineConfig({
     // 仮のサービスから結ぶ名前（上の TENKYU）を決めるために固定する
     name: "tenkyu",
     setupFiles: ["./test/apply-migrations.ts"],
+    exclude: ["**/node_modules/**", "e2e/**"],
   },
 });

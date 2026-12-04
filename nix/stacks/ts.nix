@@ -23,6 +23,13 @@ in
     PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1";
     PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
+    # Playwright（Chromium）が日本語・欧文フォントを Nix 固定で描画できるようにする
+    FONTCONFIG_FILE = pkgs.makeFontsConf {
+      fontDirectories = [
+        pkgs.noto-fonts
+        pkgs.noto-fonts-cjk-sans
+      ];
+    };
   }
   // lib.optionalAttrs stdenv.hostPlatform.isLinux {
     # NixOS 上で unpatched binary（npm の workerd 等）を実行可能にする互換設定

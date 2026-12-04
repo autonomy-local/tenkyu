@@ -15,6 +15,9 @@ result-*
 .envrc.local
 .cache/
 .pre-commit-config.yaml
+e2e/output/
+playwright-report/
+test-results/
 
 # Pulumi（状態は手元。docs/environment.md）
 .pulumi-state/
