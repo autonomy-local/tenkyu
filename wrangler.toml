@@ -1,6 +1,7 @@
 name = "tenkyu"
 main = "src/index.ts"
 compatibility_date = "2024-04-05"
+compatibility_flags = ["webcrypto_modern_algorithms"]
 workers_dev = false
 preview_urls = false
 
@@ -31,3 +32,9 @@ migrations_dir = "migrations"
 PRINCIPALS_BACKEND = "d1"
 # Firebase の ID トークンでのログインを受け付けるか（ADR 0008・#268 によりリリースの時点で停止）
 FIREBASE_ENABLED = "false"
+
+# 確認コード発行（POST /auth/login）の同一 IP からのレートリミット（#258）
+[[ratelimits]]
+name = "LOGIN_IP_RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }

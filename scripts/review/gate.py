@@ -9,7 +9,8 @@ critical：AI の承認（ai_reviewer が coderabbit のとき）＋ CODEOWNER �
 standard：AI の承認。ai_reviewer が none なら、または AI が止まっていれば、CODEOWNER の総括コメントで代える
 light   ：なし
 
-人のコメントは、critical のファイルを最後に変えたコミット以降のものだけを数える（後から critical を変えたら付け直し）。
+行コメントは、そのファイルを最後に変えたコミット以降のものだけを数える（直していないファイルの行コメントはそのまま生きる）。
+総括コメントは、最新のコミットへのものを数える。
 """
 from __future__ import annotations
 
@@ -74,16 +75,14 @@ def evaluate(conf, result, *, head, commits, commit_files, reviews, comments, co
     if escalated and not crit:
         crit = list(result.files)  # 手で上げたときは、全部のファイルを critical として扱う
 
-    # 人のコメントを数え始めるコミット
-    pos = {sha: i for i, sha in enumerate(commits)}
-    cutoff = 0
-    for i, sha in enumerate(commits):
-        if set(commit_files.get(sha, [])) & set(crit or result.files):
-            cutoff = i
+    targets = crit or list(result.files)
 
-    def fresh(commit_id):
-        """そのコミットが、最後に critical のファイルを変えたコミット以降かを返す。"""
-        return commit_id in pos and pos[commit_id] >= cutoff
+    # ファイルごとの行コメントを数え始めるコミット（履歴から消えたコミットは無効）
+    pos = {sha: i for i, sha in enumerate(commits)}
+    file_cutoff = {}
+    for i, sha in enumerate(commits):
+        for f in commit_files.get(sha, []):
+            file_cutoff[f] = i
 
     def owners(f):
         """ファイルの担当（CODEOWNERS）を返す。"""
@@ -103,9 +102,30 @@ def evaluate(conf, result, *, head, commits, commit_files, reviews, comments, co
                 return False
         return True
 
-    targets = crit or list(result.files)
+    # 履歴の書き換え（force push、rebase）で前のレビューのコミットが履歴から消えた場合は、
+    # 安全側で全対象ファイルに最新コミット（head）での行コメントを求める（ADR 0009）。
+    history_rewritten = any(
+        not r.is_bot and not is_agent_comment(r.body) and r.body.strip()
+        and r.state in ("COMMENTED", "APPROVED") and r.commit_id and r.commit_id not in pos
+        and any(can_review(r.user, f, r.trusted) for f in targets)
+        for r in reviews
+    ) or any(
+        not c.is_bot and not c.is_reply and not is_agent_comment(c.body)
+        and c.path in targets and c.commit_id and c.commit_id not in pos
+        and can_review(c.user, c.path, c.trusted)
+        for c in comments
+    )
+
+    def fresh_file(commit_id, f):
+        """そのコミットが、そのファイルを最後に変えたコミット以降かを返す。"""
+        if commit_id not in pos:
+            return False
+        if history_rewritten:
+            return pos[commit_id] >= len(commits) - 1
+        return pos[commit_id] >= file_cutoff.get(f, 0)
+
     summary_ok = any(
-        not r.is_bot and not is_agent_comment(r.body) and r.body.strip() and r.state in ("COMMENTED", "APPROVED") and fresh(r.commit_id)
+        not r.is_bot and not is_agent_comment(r.body) and r.body.strip() and r.state in ("COMMENTED", "APPROVED") and r.commit_id == head
         and any(can_review(r.user, f, r.trusted) for f in targets)
         for r in reviews
     )
@@ -126,7 +146,7 @@ def evaluate(conf, result, *, head, commits, commit_files, reviews, comments, co
     if ai_login:
         lines.append(("✓" if ai_ok else "✗") + f" AI のレビュー（{ai_login}）の承認")
         ok &= ai_ok
-    lines.append(("✓" if summary_ok else "✗") + " CODEOWNER の総括コメント（最新の critical の変更より後）")
+    lines.append(("✓" if summary_ok else "✗") + " CODEOWNER の総括コメント（最新のコミット）")
     ok &= summary_ok
     if s.get("require_line_comment_per_file", True):
         for f in targets:
@@ -136,7 +156,7 @@ def evaluate(conf, result, *, head, commits, commit_files, reviews, comments, co
                 continue
             hit = any(
                 not c.is_bot and not c.is_reply and not is_agent_comment(c.body)
-                and c.path == f and fresh(c.commit_id) and can_review(c.user, f, c.trusted)
+                and c.path == f and fresh_file(c.commit_id, f) and can_review(c.user, f, c.trusted)
                 for c in comments
             )
             lines.append(("✓" if hit else "✗") + f" `{f}` に CODEOWNER の行コメント")
@@ -152,7 +172,7 @@ def collect(repo, number):
     files = gh.paged(f"/repos/{repo}/pulls/{number}/files")
     changes = [risk.FileChange(f["filename"], f["status"], f["additions"], f["deletions"], f.get("patch", ""), f.get("previous_filename", "")) for f in files]
     commits = [c["sha"] for c in gh.paged(f"/repos/{repo}/pulls/{number}/commits")]
-    commit_files = {sha: [f["filename"] for f in gh.get(f"/repos/{repo}/commits/{sha}").get("files", [])] for sha in commits}
+    commit_files = {sha: gh.paged_commit_files(repo, sha) for sha in commits}
     cache = {}
     reviews = [
         Review(r["user"]["login"], r["user"]["type"] == "Bot", r["state"], r.get("body") or "", r.get("commit_id") or "",
@@ -186,6 +206,9 @@ def main():
     toured = (risk.load(own) or {}).get("toured") or {} if own.exists() else {}
 
     pr, changes, commits, commit_files, reviews, comments = collect(a.repo, a.pr)
+    if pr.get("state") != "open":
+        print(f"PR #{a.pr} はオープンでないため（state={pr.get('state')}）、review-gate を投稿しません")
+        return
     head = pr["head"]["sha"]
     labels = {l["name"] for l in pr.get("labels", [])}
     result = risk.classify(conf, changes, pr.get("body") or "")
@@ -198,7 +221,7 @@ def main():
         ok = False
         lines.append("✗ 変更の一覧を全部は取得できなかった")
     print("\n".join(lines))
-    desc = lines[0].replace("*", "") + "：" + ("そろった" if ok else "；".join(l for l in lines[1:] if l.startswith("✗") or "待って" in l)[:100])
+    desc = lines[0].replace("*", "") + "：" + ("そろった" if ok else "；".join(l for l in lines[1:] if l.startswith("✗") or "待って" in l))
     gh.post(f"/repos/{a.repo}/statuses/{head}", {
         "state": "success" if ok else "pending",
         "context": "review-gate",

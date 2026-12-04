@@ -68,6 +68,15 @@ const bindings: pulumi.Input<cloudflare.types.input.WorkersScriptBinding>[] = [
     type: "plain_text",
     text: mailer,
   },
+  {
+    name: "LOGIN_IP_RATE_LIMITER",
+    type: "ratelimit",
+    namespaceId: "1001",
+    simple: {
+      limit: 10,
+      period: 60,
+    },
+  },
 ];
 
 // 任意の設定値（vars）

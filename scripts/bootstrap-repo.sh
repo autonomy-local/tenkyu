@@ -2,7 +2,7 @@
 # テンプレートから作ったリポジトリに、ファイルではコピーされない設定を反映する。
 #   - マージの方法（squash だけ）、マージ後のブランチ削除
 #   - ラベル（.github/settings/labels.yml）
-#   - main のルールセット（.github/settings/ruleset-main.json）
+#   - main のルールセット（.github/settings/ruleset-main.json、ruleset-main-review-gate.json）
 #
 # 使い方：  scripts/bootstrap-repo.sh [OWNER/REPO] [--prune-labels] [--kickoff-issues]
 #   OWNER/REPO を省くと、今いるリポジトリ。何度流してもよい（同じ状態に収束する）。
@@ -65,17 +65,18 @@ if [ "$PRUNE" = 1 ]; then
   done || true
 fi
 
-# 3. ルールセット（同じ名前があれば更新、なければ作る）
-RS=.github/settings/ruleset-main.json
-NAME="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["name"])' "$RS")"
-ID="$(gh api "repos/$REPO/rulesets" -q ".[] | select(.name==\"$NAME\") | .id" 2>/dev/null || true)"
-if [ -n "$ID" ]; then
-  gh api -X PUT "repos/$REPO/rulesets/$ID" --input "$RS" >/dev/null
-  echo "ルールセットを更新：$NAME（id $ID）"
-else
-  gh api -X POST "repos/$REPO/rulesets" --input "$RS" >/dev/null
-  echo "ルールセットを作成：$NAME"
-fi
+# 3. ルールセット（同じ名前があれば更新、なければ作る。先に専用ルールセットを適用し、失敗時に既存の保護を残す）
+for RS in .github/settings/ruleset-main-review-gate.json .github/settings/ruleset-main.json; do
+  NAME="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["name"])' "$RS")"
+  ID="$(gh api "repos/$REPO/rulesets" -q ".[] | select(.name==\"$NAME\") | .id" 2>/dev/null || true)"
+  if [ -n "$ID" ]; then
+    gh api -X PUT "repos/$REPO/rulesets/$ID" --input "$RS" >/dev/null
+    echo "ルールセットを更新：$NAME（id $ID）"
+  else
+    gh api -X POST "repos/$REPO/rulesets" --input "$RS" >/dev/null
+    echo "ルールセットを作成：$NAME"
+  fi
+done
 
 # 4. 着手の条件の Issue
 if [ "$KICKOFF" = 1 ]; then

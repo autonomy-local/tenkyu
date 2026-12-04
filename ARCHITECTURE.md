@@ -30,7 +30,7 @@ Tenkyu は、engawa、Bunko などのサービスから Service Binding で呼�
 | 認証と認可 | 他人としてログインできる | `.tours/authn.tour` |
 | DB のスキーマ | 戻せない | `.tours/data-schema.tour` |
 | 削除・消去 | 戻せない | `.tours/deletion.tour` |
-| 暗号と秘密情報 | テストで落ちない誤り | `.tours/crypto-secrets.tour` |
+| 暗号と秘密情報 | テストで落ちない誤り（一覧は [`docs/crypto-inventory.md`](docs/crypto-inventory.md)） | `.tours/crypto-secrets.tour` |
 | 外に出す API | 利用者が壊れる | `.tours/public-api.tour` |
 | infra | 止まる・消える・費用が出る | `.tours/infra.tour` |
 | リポジトリの規律 | 関門そのものが変わる | [`.tours/repo-rules.tour`](.tours/repo-rules.tour) |

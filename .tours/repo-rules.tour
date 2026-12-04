@@ -26,7 +26,7 @@
     {
       "file": "scripts/review/gate.py",
       "pattern": "^def evaluate",
-      "description": "関門の判定。人のコメントは、critical のファイルを最後に変えたコミット以降のものだけを数える。bot のコメントは数えない。"
+      "description": "関門の判定。行コメントはファイルごとに最後に変えたコミット以降のものだけを数え、総括コメントは最新のコミットへのものを数える。bot のコメントは数えない。"
     },
     {
       "file": "scripts/review/external_pr.py",
@@ -40,8 +40,13 @@
     },
     {
       "file": ".github/settings/ruleset-main.json",
+      "pattern": "\"check\"",
+      "description": "main の迂回できない必須チェック（check）、履歴（squash・linear）、削除禁止、スレッド解決。"
+    },
+    {
+      "file": ".github/settings/ruleset-main-review-gate.json",
       "pattern": "review-gate",
-      "description": "main の必須チェック。check（CI）と review-gate（コミットのステータス）。"
+      "description": "main の review-gate 用ルールセット。管理者（RepositoryRole admin）のみ pull_request マージ時に迂回できる。"
     },
     {
       "file": "scripts/check-kickoff.py",
