@@ -6,6 +6,7 @@ import { type MailEnv, selectMailSender } from "../mail";
 import type { MailSender } from "../mail/types";
 import { type PrincipalsEnv, selectPrincipalLedger } from "../principals";
 import type { PrincipalLedger } from "../principals/types";
+import { useRecoveryCode } from "../recovery";
 import {
   buildClearSessionCookie,
   buildSessionCookie,
@@ -22,6 +23,7 @@ import {
   readPendingLoginCookie,
   setPendingLoginCookie,
 } from "../ui/pending-login";
+import { RecoverPage, RecoverSuccessPage } from "../ui/recover";
 import { sanitizeReturnTo } from "../ui/return-to";
 import { CODE_DIGITS } from "../verifiers/email-code/code";
 import { CODE_TTL_SECONDS, issueCode } from "../verifiers/email-code/issue";
@@ -394,6 +396,61 @@ auth.post("/firebase", async (c) => {
   );
   c.header("Cache-Control", "no-store");
   return c.json({ ok: true }, 200);
+});
+
+// 対面での本人確認に基づく回復コードと新しいメールアドレスのひもづけ
+auth.get("/recover", async (c) => {
+  const csrfToken = issueCsrfToken(c);
+  c.header("Cache-Control", "no-store");
+  return c.html(await renderPage(RecoverPage({ csrfToken })));
+});
+
+auth.post("/recover", csrfProtection(), async (c) => {
+  const form = await c.req.parseBody();
+  const code = typeof form.code === "string" ? form.code.trim() : "";
+  const email = typeof form.email === "string" ? form.email.trim() : "";
+
+  const retry = async (error: string, status: 400) => {
+    const csrfToken = issueCsrfToken(c);
+    c.header("Cache-Control", "no-store");
+    return c.html(
+      await renderPage(RecoverPage({ csrfToken, error, email })),
+      status,
+    );
+  };
+
+  if (code === "") {
+    return retry("回復コードを入れてください。", 400);
+  }
+  if (
+    email === "" ||
+    email.length > EMAIL_MAX_LENGTH ||
+    !EMAIL_PATTERN.test(email)
+  ) {
+    return retry("メールアドレスの形が正しくありません。", 400);
+  }
+
+  const hashKey = requireHashKey(c.env.EMAIL_HASH_KEY);
+  const service = c.req.header(SERVICE_HEADER) ?? "auth";
+  const result = await useRecoveryCode(c.env.DB, {
+    code,
+    newEmail: email,
+    hashKey,
+    service,
+    now: nowSeconds,
+  });
+
+  if (!result.ok) {
+    const message =
+      result.reason === "email_already_in_use"
+        ? "このメールアドレスは別のアカウントで既に使われています。別のメールアドレスをお試しください。"
+        : "回復コードが正しくないか、期限切れまたは使用済みです。担当者にお問い合わせください。";
+    return retry(message, 400);
+  }
+
+  c.header("Set-Cookie", buildClearSessionCookie(), { append: true });
+  c.header("Cache-Control", "no-store");
+  return c.html(await renderPage(RecoverSuccessPage()));
 });
 
 // ログイン済みの利用者向けの表示名の取得・設定・変更

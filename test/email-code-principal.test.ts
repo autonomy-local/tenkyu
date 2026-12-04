@@ -70,8 +70,10 @@ const summary = (rows: EventRow[]) =>
 const expectNoInputValues = (rows: EventRow[], codes: string[]) => {
   for (const row of rows)
     expect(Object.keys(row).sort()).toEqual([
+      "actor_sub",
       "amr",
       "created_at",
+      "document_type",
       "event_type",
       "id",
       "result",

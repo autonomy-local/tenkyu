@@ -6,6 +6,11 @@ import {
 } from "../api/identities";
 import type { FetchLike } from "../api/principals";
 import {
+  type DocumentTypeValue,
+  type IssuedRecoveryCode,
+  issueAdminRecoveryCode,
+} from "../api/recovery";
+import {
   fetchPrincipalSessions,
   type PrincipalSession,
   revokeSession,
@@ -34,6 +39,9 @@ export const createPrincipalDetailState = (
   const [notice, setNotice] = createSignal<string | null>(null);
   const [busyIdentityId, setBusyIdentityId] = createSignal<string | null>(null);
   const [busySessionId, setBusySessionId] = createSignal<string | null>(null);
+  const [busyRecovery, setBusyRecovery] = createSignal(false);
+  const [issuedRecoveryCode, setIssuedRecoveryCode] =
+    createSignal<IssuedRecoveryCode | null>(null);
 
   let loadGeneration = 0;
   let identitiesGeneration = 0;
@@ -149,7 +157,38 @@ export const createPrincipalDetailState = (
     }
   };
 
-  const resetNotice = () => setNotice(null);
+  const handleIssueRecoveryCode = async (documentType: DocumentTypeValue) => {
+    const principalId = options.getPrincipalId();
+    const fetcher = options.getFetcher?.();
+
+    setBusyRecovery(true);
+    setError(null);
+    setNotice(null);
+    setIssuedRecoveryCode(null);
+
+    const res = await issueAdminRecoveryCode(
+      principalId,
+      documentType,
+      fetcher,
+    );
+    setBusyRecovery(false);
+
+    if (options.getPrincipalId() !== principalId) return;
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+
+    setIssuedRecoveryCode(res.recoveryCode);
+    setNotice(
+      "回復コードを発行しました。このコードは一度だけ表示されます。利用者に伝えてください。",
+    );
+  };
+
+  const resetNotice = () => {
+    setNotice(null);
+    setIssuedRecoveryCode(null);
+  };
 
   return {
     identities,
@@ -159,9 +198,12 @@ export const createPrincipalDetailState = (
     notice,
     busyIdentityId,
     busySessionId,
+    busyRecovery,
+    issuedRecoveryCode,
     loadAll,
     handleDisableIdentity,
     handleRevokeSession,
+    handleIssueRecoveryCode,
     resetNotice,
   };
 };

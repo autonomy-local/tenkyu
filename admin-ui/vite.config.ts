@@ -85,6 +85,24 @@ const devAdminApiMock = (): Plugin => ({
     };
 
     server.middlewares.use("/admin/api/principals", (req, res, next) => {
+      if (req.method === "POST") {
+        const url = new URL(req.url ?? "/", "http://localhost");
+        const recoveryMatch = url.pathname.match(/^\/([^/]+)\/recovery-codes$/);
+        if (recoveryMatch) {
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          res.statusCode = 201;
+          res.end(
+            JSON.stringify({
+              id: "rec-mock-1",
+              code: "ABCD-EFGH-JKLM-NPQR-STUV",
+              expires_at: Math.floor(Date.now() / 1000) + 86400,
+              document_type: "mynumber_card",
+            }),
+          );
+          return;
+        }
+        return next();
+      }
       if (req.method !== "GET") return next();
       const url = new URL(req.url ?? "/", "http://localhost");
       res.setHeader("Content-Type", "application/json; charset=utf-8");

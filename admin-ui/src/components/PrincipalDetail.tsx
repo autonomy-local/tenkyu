@@ -1,7 +1,14 @@
-import { type Component, createEffect, For, Show } from "solid-js";
+import {
+  type Component,
+  createEffect,
+  createSignal,
+  For,
+  Show,
+} from "solid-js";
 import * as styles from "../App.css";
 import type { AdminIdentity } from "../api/identities";
 import { type FetchLike, formatTimestamp } from "../api/principals";
+import { DOCUMENT_TYPE_OPTIONS, type DocumentTypeValue } from "../api/recovery";
 import { createPrincipalDetailState } from "./principalDetailState";
 
 type PrincipalDetailProps = {
@@ -30,9 +37,12 @@ export const PrincipalDetail: Component<PrincipalDetailProps> = (props) => {
     notice,
     busyIdentityId,
     busySessionId,
+    busyRecovery,
+    issuedRecoveryCode,
     loadAll,
     handleDisableIdentity,
     handleRevokeSession,
+    handleIssueRecoveryCode,
     resetNotice,
   } = createPrincipalDetailState({
     getPrincipalId: () => props.principalId,
@@ -40,6 +50,9 @@ export const PrincipalDetail: Component<PrincipalDetailProps> = (props) => {
     onIdentitiesUpdated: (principalId, updated) =>
       props.onIdentitiesUpdated?.(principalId, updated),
   });
+
+  const [documentType, setDocumentType] =
+    createSignal<DocumentTypeValue>("mynumber_card");
 
   createEffect(
     () => props.principalId,
@@ -263,6 +276,50 @@ export const PrincipalDetail: Component<PrincipalDetailProps> = (props) => {
             </tbody>
           </table>
         </div>
+      </section>
+
+      <section>
+        <h4 class={styles.subTitle}>対面での本人確認・回復コードの発行</h4>
+        <p class={styles.cardDescription}>
+          利用者の本人確認書類を確認したうえで、一度限りの回復コードを発行します。
+          書類の番号や個人番号（マイナンバー）は入力・記録しないでください。
+        </p>
+        <div class={styles.searchRow}>
+          <label class={styles.fieldGroup}>
+            <span class={styles.fieldLabel}>確認した書類の種類</span>
+            <select
+              class={styles.select}
+              value={documentType()}
+              onChange={(e) =>
+                setDocumentType(e.currentTarget.value as DocumentTypeValue)
+              }
+              disabled={busyRecovery()}
+            >
+              <For each={DOCUMENT_TYPE_OPTIONS}>
+                {(opt) => <option value={opt.value}>{opt.label}</option>}
+              </For>
+            </select>
+          </label>
+          <button
+            type="button"
+            class={styles.button}
+            disabled={loading() || busyRecovery()}
+            onClick={() => void handleIssueRecoveryCode(documentType())}
+          >
+            {busyRecovery() ? "発行中..." : "回復コードを発行する"}
+          </button>
+        </div>
+        <Show when={issuedRecoveryCode()}>
+          {(issued) => (
+            <div class={styles.notice} role="status">
+              <p>
+                <strong>回復コード（一度のみ表示）:</strong>{" "}
+                <span class={styles.mono}>{issued().code}</span>
+              </p>
+              <p>有効期限: {formatTimestamp(issued().expires_at)}</p>
+            </div>
+          )}
+        </Show>
       </section>
     </div>
   );
