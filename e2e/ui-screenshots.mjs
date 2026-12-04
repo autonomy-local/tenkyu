@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -105,7 +106,46 @@ function ensureAdminUiBuilt() {
   }
 }
 
+/**
+ * wrangler 3.x 内蔵の古い workerd が新しい compatibility_flags（webcrypto_modern_algorithms 等）に
+ * 未対応なため、node_modules/.pnpm 配下にある最新の workerd バイナリを解決する。
+ */
+function resolveLatestWorkerdPath() {
+  if (process.env.MINIFLARE_WORKERD_PATH) {
+    return process.env.MINIFLARE_WORKERD_PATH;
+  }
+  const pnpmDir = join(ROOT, "node_modules", ".pnpm");
+  if (!existsSync(pnpmDir)) return undefined;
+  const archSuffix =
+    process.platform === "darwin"
+      ? `darwin-${process.arch}`
+      : `linux-${process.arch === "x64" ? "64" : process.arch}`;
+  const prefix = `@cloudflare+workerd-${archSuffix}@`;
+  const candidates = readdirSync(pnpmDir)
+    .filter((name) => name.startsWith(prefix))
+    .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  for (const dir of candidates) {
+    const bin = join(
+      pnpmDir,
+      dir,
+      "node_modules",
+      "@cloudflare",
+      `workerd-${archSuffix}`,
+      "bin",
+      "workerd",
+    );
+    if (existsSync(bin)) return bin;
+  }
+  return undefined;
+}
+
 function startWranglerDev(port, persistDir) {
+  const workerdPath = resolveLatestWorkerdPath();
+  const env = {
+    ...process.env,
+    CI: "true",
+    ...(workerdPath ? { MINIFLARE_WORKERD_PATH: workerdPath } : {}),
+  };
   const child = spawn(
     "pnpm",
     [
@@ -127,7 +167,7 @@ function startWranglerDev(port, persistDir) {
     {
       cwd: ROOT,
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, CI: "true" },
+      env,
     },
   );
   let logs = "";
