@@ -22,6 +22,7 @@ Tenkyu のデータベース（Cloudflare D1）のスキーマ定義です。
 | `0005_principals.sql` | `local_principals`、`local_session_policies` | Mizucho なしで動かすときの、主体の台帳の簡単な中身 |
 | `0006` / `0008` | （廃止・削除済み） | 旧認証手段のテーブルを作成し、`0008` で削除（#272） |
 | `0007_principal_profiles.sql` | `principal_profiles` | 利用者が設定する主体の表示名（`name`） |
+| `0009_recovery_codes.sql` | `recovery_codes`、`auth_events` | 対面確認による回復のコードと、確認担当者・書類種類の監査記録 |
 
 ---
 
@@ -97,6 +98,8 @@ Tenkyu のデータベース（Cloudflare D1）のスキーマ定義です。
 | `amr` | `TEXT` | 可 | `NULL` | 試行した認証手段。OIDC の `amr` に対応（例: `'email_code'`, `'firebase'`。不明な場合は `NULL`） |
 | `result` | `TEXT` | 否 | なし | 結果（`'success'` または `'failure'`） |
 | `created_at` | `INTEGER` | 否 | なし | イベント発生時刻（UNIX エポック秒） |
+| `actor_sub` | `TEXT` | 可 | `NULL` | 操作を行った担当者の ID（対面での本人確認・回復コード発行・使用など。通常の認証では `NULL`） |
+| `document_type` | `TEXT` | 可 | `NULL` | 対面確認に用いた書類の種類（例: `'mynumber_card'`, `'drivers_license'`。書類番号・個人番号は保持しない） |
 
 #### 制約
 
@@ -183,3 +186,33 @@ Mizucho なしで Tenkyu を動かすための、主体の台帳の簡単な中�
 #### 制約
 
 - **主キー**: `PRIMARY KEY (sub)`
+
+---
+
+### 7. `recovery_codes`（対面確認による回復コード）
+
+対面で本人確認を行った担当者が発行する、一度だけ使える期限つきの回復コードを保持する表です。
+
+#### ハッシュ保持と番号不保持の原則
+
+- **回復コードを平文で入れる列はありません。** 鍵不要の十分長い乱数コードの SHA-256 ハッシュ（`code_hash`）のみを保持します。
+- **本人確認書類の番号や個人番号（マイナンバー）を入れる列はありません。** 書類の種類（`document_type`）のみを保持します。
+
+#### 列一覧
+
+| 列名 | 型 | NULL | 初期値 | 意味・説明 |
+| --- | --- | --- | --- | --- |
+| `id` | `TEXT` | 否 | なし | 主キー。回復コードの一意識別子（UUIDv4） |
+| `sub` | `TEXT` | 否 | なし | 回復対象の主体の ID |
+| `code_hash` | `TEXT` | 否 | なし | 回復コードの SHA-256 ハッシュ値（16進文字列）。平文のコードは保持しない |
+| `issued_by` | `TEXT` | 否 | なし | 回復コードを発行した担当者の ID（Access の `sub`） |
+| `document_type` | `TEXT` | 否 | なし | 対面確認に用いた書類の種類（`mynumber_card`, `drivers_license` 等） |
+| `expires_at` | `INTEGER` | 否 | なし | 有効期限の時刻（UNIX エポック秒） |
+| `consumed_at` | `INTEGER` | 可 | `NULL` | 使用済みの時刻（UNIX エポック秒。未使用時は `NULL`） |
+| `created_at` | `INTEGER` | 否 | なし | コード発行時刻（UNIX エポック秒） |
+
+#### 制約
+
+- **主キー**: `PRIMARY KEY (id)`
+- **インデックス**: `CREATE INDEX idx_recovery_codes_code_hash ON recovery_codes (code_hash);`
+- **インデックス**: `CREATE INDEX idx_recovery_codes_sub ON recovery_codes (sub);`

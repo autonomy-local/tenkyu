@@ -59,5 +59,10 @@ export const LoginPage = ({
         確認のコードを送る
       </button>
     </form>
+    <p class={classes.lead}>
+      <a href="/auth/recover">
+        メールアドレスが使えなくなった場合（回復コードを使う）
+      </a>
+    </p>
   </Layout>
 );

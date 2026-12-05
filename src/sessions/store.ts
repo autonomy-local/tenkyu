@@ -203,6 +203,28 @@ export class SessionStore {
     return true;
   }
 
+  /** 主体の未失効セッションをすべて失効させ、失効した件数を返す（回復コード使用時など） */
+  async revokeAllForPrincipal(sub: string): Promise<number> {
+    const now = this.now();
+    const { results } = await this.db
+      .prepare(
+        "UPDATE sessions SET revoked_at = ? WHERE sub = ? AND revoked_at IS NULL RETURNING service, amr",
+      )
+      .bind(now, sub)
+      .all<{ service: string; amr: AuthMethod }>();
+    for (const row of results) {
+      await recordEvent(this.db, {
+        type: "session_revoke",
+        principalId: sub,
+        service: row.service,
+        method: row.amr,
+        result: "success",
+        occurredAt: now,
+      });
+    }
+    return results.length;
+  }
+
   private async enforceIdleTimeout(
     row: SessionRow,
     now: number,

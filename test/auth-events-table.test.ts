@@ -20,8 +20,10 @@ describe("auth_events の表", () => {
     const results = await columns();
     expect(results.map((r) => r.name).sort()).toEqual(
       [
+        "actor_sub",
         "amr",
         "created_at",
+        "document_type",
         "event_type",
         "id",
         "result",
@@ -29,13 +31,13 @@ describe("auth_events の表", () => {
         "sub",
       ].sort(),
     );
-    // NULL を許すのは sub と amr だけ
+    // NULL を許すのは actor_sub、amr、document_type、sub
     expect(
       results
         .filter((r) => r.not_null === 0)
         .map((r) => r.name)
         .sort(),
-    ).toEqual(["amr", "sub"]);
+    ).toEqual(["actor_sub", "amr", "document_type", "sub"]);
   });
 
   it("列の名前に email や code を含むものがない", async () => {

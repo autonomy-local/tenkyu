@@ -17,7 +17,7 @@ export const recordEvent = async (
   const id = (options.newId ?? (() => crypto.randomUUID()))();
   await db
     .prepare(
-      "INSERT INTO auth_events (id, event_type, sub, service, amr, result, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO auth_events (id, event_type, sub, service, amr, result, created_at, actor_sub, document_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(
       id,
@@ -27,6 +27,8 @@ export const recordEvent = async (
       event.method ?? null,
       event.result,
       event.occurredAt,
+      event.actorSub ?? null,
+      event.documentType ?? null,
     )
     .run();
   return id;
