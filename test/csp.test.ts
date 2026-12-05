@@ -11,17 +11,21 @@ const TEAM = "https://example.cloudflareaccess.com";
 const AUD = "aud-tag-1";
 const ADMIN_HOST = "admin.tenkyu.example";
 const NOW = 1_700_000_000;
+/** 初回の配備は Report-Only で出す（#312）。強制適用に切り替えるときは、ここと src/csp.ts の CSP_HEADER を同じ PR で変える */
+const REPORT_ONLY = "Content-Security-Policy-Report-Only";
+const ENFORCED = "Content-Security-Policy";
 
 describe("Content-Security-Policy（ログイン画面）", () => {
   it.each(["/auth/login", "/auth/code", "/auth/logout"])(
-    "GET %s の HTML 応答に Content-Security-Policy ヘッダーが付く",
+    "GET %s の HTML 応答に Content-Security-Policy-Report-Only ヘッダーが付く",
     async (path) => {
       const res = await SELF.fetch(`https://example.com${path}`);
       expect(res.status).toBe(200);
       expect(res.headers.get("Content-Type")).toMatch(/^text\/html/);
 
-      const csp = res.headers.get("Content-Security-Policy");
+      const csp = res.headers.get(REPORT_ONLY);
       expect(csp).toBe(await getAuthCsp());
+      expect(res.headers.get(ENFORCED)).toBeNull();
       expect(csp).toContain("default-src 'self'");
       expect(csp).toContain("script-src 'self'");
       expect(csp).toContain("object-src 'none'");
@@ -43,7 +47,7 @@ describe("Content-Security-Policy（ログイン画面）", () => {
     },
   );
 
-  it("POST /auth/login のエラー再表示 HTML にも Content-Security-Policy ヘッダーが付く", async () => {
+  it("POST /auth/login のエラー再表示 HTML にも Content-Security-Policy-Report-Only ヘッダーが付く", async () => {
     const loginRes = await SELF.fetch("https://example.com/auth/login");
     const cookie = loginRes.headers.get("Set-Cookie") ?? "";
     const csrfCookie = cookie.match(/__Host-tenkyu_csrf=([^;]+)/)?.[1] ?? "";
@@ -61,7 +65,7 @@ describe("Content-Security-Policy（ログイン画面）", () => {
     });
     expect(res.status).toBe(400);
     expect(res.headers.get("Content-Type")).toMatch(/^text\/html/);
-    expect(res.headers.get("Content-Security-Policy")).toBe(await getAuthCsp());
+    expect(res.headers.get(REPORT_ONLY)).toBe(await getAuthCsp());
   });
 });
 
@@ -114,7 +118,7 @@ describe("Content-Security-Policy（管理画面）", () => {
     }) as unknown as Fetcher;
 
   it.each(["/admin", "/admin/", "/admin/principals/p-1"])(
-    "GET %s の HTML 応答に Content-Security-Policy ヘッダーが付く",
+    "GET %s の HTML 応答に Content-Security-Policy-Report-Only ヘッダーが付く",
     async (path) => {
       const res = await probe.request(
         `https://${ADMIN_HOST}${path}`,
@@ -122,8 +126,9 @@ describe("Content-Security-Policy（管理画面）", () => {
         { ADMIN_HOST, ASSETS: fakeAssets() },
       );
       expect(res.status).toBe(200);
-      const csp = res.headers.get("Content-Security-Policy");
+      const csp = res.headers.get(REPORT_ONLY);
       expect(csp).toBe(ADMIN_CSP);
+      expect(res.headers.get(ENFORCED)).toBeNull();
       expect(csp).toContain("default-src 'self'");
       expect(csp).toContain("script-src 'self'");
       expect(csp).toContain("style-src 'self'");
@@ -135,13 +140,14 @@ describe("Content-Security-Policy（管理画面）", () => {
     },
   );
 
-  it("HTML 以外のアセット応答には Content-Security-Policy を付けない", async () => {
+  it("HTML 以外のアセット応答には CSP のヘッダーを付けない", async () => {
     const res = await probe.request(
       `https://${ADMIN_HOST}/admin/assets/index.js`,
       { headers: { [ACCESS_JWT_HEADER]: token } },
       { ADMIN_HOST, ASSETS: fakeAssets() },
     );
     expect(res.status).toBe(200);
-    expect(res.headers.get("Content-Security-Policy")).toBeNull();
+    expect(res.headers.get(REPORT_ONLY)).toBeNull();
+    expect(res.headers.get(ENFORCED)).toBeNull();
   });
 });

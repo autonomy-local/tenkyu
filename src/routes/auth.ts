@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { SERVICE_HEADER } from "../contract";
-import { getAuthCsp } from "../csp";
+import { CSP_HEADER, getAuthCsp } from "../csp";
 import { recordEvent } from "../events/record";
 import { findPrincipalId } from "../identities";
 import { type MailEnv, selectMailSender } from "../mail";
@@ -63,7 +63,7 @@ export const auth = new Hono<AuthEnv>();
 auth.use("*", async (c, next) => {
   await next();
   if (c.res.headers.get("Content-Type")?.includes("text/html")) {
-    c.res.headers.set("Content-Security-Policy", await getAuthCsp());
+    c.res.headers.set(CSP_HEADER, await getAuthCsp());
   }
 });
 

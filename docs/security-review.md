@@ -81,6 +81,9 @@
 ### 段階的な導入と確かめ方
 
 1. **段階的切り替え（`Report-Only` → 本番適用）**：新しく CSP を導入または厳格化するときは、まず `Content-Security-Policy-Report-Only` ヘッダーでテスト環境に配備し、ブラウザで操作して違反報告・コンソールエラー・`securitypolicyviolation` イベントが出ないことを確かめてから `Content-Security-Policy` ヘッダーに切り替える。
+   - **現在の状態：`Report-Only`**（#312 の初回配備）。ヘッダー名は `src/csp.ts` の `CSP_HEADER` で一か所にまとめている。
+   - 強制適用への切り替え：テスト環境（Bunko の転送を通ったログイン画面を含む）で違反が無いことを確かめたら、別の PR で `CSP_HEADER` を `"Content-Security-Policy"` に変え、`test/csp.test.ts` の期待値も同じ PR で入れ替える。
+   - 注意：`Report-Only` の間は違反を報告するだけで遮断しない。XSS やクリックジャッキング（`frame-ancestors`）への守りは、強制適用に切り替えてから効く。
 2. **手元での確かめ方**：
-   - 単体テスト：`pnpm exec vitest run test/csp.test.ts` で、ログイン画面（`/auth/login`・`/auth/code`・`/auth/logout`・エラー再表示）と管理画面（`/admin/*`）の HTML 応答に `Content-Security-Policy` ヘッダーが付くこと、および `<style>` の SHA-256 ハッシュが一致することを確かめる。
+   - 単体テスト：`pnpm exec vitest run test/csp.test.ts` で、ログイン画面（`/auth/login`・`/auth/code`・`/auth/logout`・エラー再表示）と管理画面（`/admin/*`）の HTML 応答に `CSP_HEADER`（現在は `Content-Security-Policy-Report-Only`）のヘッダーが付くこと、および `<style>` の SHA-256 ハッシュが一致することを確かめる。
    - 実ブラウザ確認：`wrangler dev` を起動し、Playwright 等でログイン画面および管理画面（ビルド済み `admin-ui/dist`）を開き、`securitypolicyviolation` イベントおよびコンソールエラーが 0 件であることを確かめる。

@@ -1,5 +1,13 @@
 import { stylesheet } from "./ui/generated/styles";
 
+/**
+ * CSP を付けるヘッダーの名前。
+ * 初回の配備は `Content-Security-Policy-Report-Only` で出し、テスト環境で違反が無いことを確かめてから
+ * `Content-Security-Policy`（強制適用）に切り替える（#312、docs/security-review.md の 7.）。
+ * 切り替えはこの値と test/csp.test.ts の期待値を同じ PR で変える。
+ */
+export const CSP_HEADER = "Content-Security-Policy-Report-Only";
+
 const BASE_CSP_DIRECTIVES = [
   "default-src 'self'",
   "script-src 'self'",
