@@ -1,5 +1,6 @@
 import type { MiddlewareHandler } from "hono";
 import { createRemoteJWKSet, type JWTVerifyGetKey } from "jose";
+import { ADMIN_CSP, CSP_HEADER } from "../csp";
 import { type AccessVariables, accessAuth } from "./access";
 
 /** 管理画面の道の頭。admin-ui/ は Vite の base をこれに合わせてビルドする（admin-ui/vite.config.ts） */
@@ -68,5 +69,15 @@ export const serveAdminUi =
     const assets = c.env?.ASSETS;
     if (!assets) return c.notFound();
     url.pathname = path.slice(ADMIN_UI_BASE.length) || "/";
-    return assets.fetch(new Request(url, c.req.raw));
+    const res = await assets.fetch(new Request(url, c.req.raw));
+    if (!res.headers.get("Content-Type")?.includes("text/html")) {
+      return res;
+    }
+    const headers = new Headers(res.headers);
+    headers.set(CSP_HEADER, ADMIN_CSP);
+    return new Response(res.body, {
+      status: res.status,
+      statusText: res.statusText,
+      headers,
+    });
   };

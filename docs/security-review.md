@@ -55,3 +55,37 @@
 | 標準出力・エラーログ等の運用ログに入力値（平文のメールアドレス、確認コード等の秘密・個人情報）が出力されないこと | `src/log.ts`<br>`test/log.test.ts` | ✓ 確認済み（`console` 出力を `src/log.ts` に集約し、許可項目制限（`Exact<T>`）とメール・6桁コードの伏せ字（`redact`）を行うことを `test/log.test.ts` で確認） | — |
 | 認証監査ログ（`auth_events`）に入力値の平文列を持たず、イベント種別・識別子・時刻・結果のみが記録されていること | `migrations/0003_auth_events.sql`<br>`src/events/record.ts`<br>`test/auth-events-table.test.ts`<br>`test/events-record.test.ts` | ✓ 確認済み（`auth_events` は `email`/`code` 列を持たず `event_type`・`sub`・`service`・`amr`・`result`・`created_at` のみを記録することを `test/auth-events-table.test.ts`、`test/events-record.test.ts` で確認） | — |
 | 保存期限を過ぎた古い認証ログ・セッション・確認コードレコードが定期的に削除・消去されること（データ保持制限の遵守） | `wrangler.toml`<br>`src/index.ts`<br>`src/retention/index.ts`<br>`test/retention.test.ts` | ✓ 確認済み（`wrangler.toml` の Cron Trigger と `src/index.ts` の `scheduled` から `purgeExpired` を日次実行し、期限切れレコードを削除することを `test/retention.test.ts` で確認） | — |
+
+---
+
+## 7. Content-Security-Policy（CSP）
+
+| 項目 | 見る場所 | 結果 | Issue |
+| --- | --- | --- | --- |
+| ログイン・認証画面（`/auth/*`）の HTML 応答に CSP のヘッダー（現在は `Content-Security-Policy-Report-Only`）が付与されていること | `src/csp.ts`<br>`src/routes/auth.ts`<br>`src/ui/layout.tsx`<br>`test/csp.test.ts` | ✓ 確認済み（`getAuthCsp` が `<style>` 埋め込み用 SHA-256 ハッシュのみを許可する `style-src` を生成し、`/auth/*` の HTML 応答に付与することを `test/csp.test.ts` で確認） | [#312](https://github.com/autonomy-local/tenkyu/issues/312) |
+| 管理画面（`/admin/*`）の HTML 応答に CSP のヘッダー（現在は `Content-Security-Policy-Report-Only`）が付与されていること | `src/csp.ts`<br>`src/admin/ui.ts`<br>`admin-ui/index.html`<br>`test/csp.test.ts` | ✓ 確認済み（`serveAdminUi` が HTML 応答に `ADMIN_CSP` を付与することを `test/csp.test.ts` で確認） | [#312](https://github.com/autonomy-local/tenkyu/issues/312) |
+| ログイン・認証画面（`/auth/*`）で、インラインスクリプトと別オリジンのスクリプトの実行が遮断されていること（同一オリジンのスクリプトは `script-src 'self'` で許可する） | `src/csp.ts`（`CSP_HEADER`）<br>`src/routes/auth.ts` | 未確認（`Report-Only` の間は遮断しない。強制適用に切り替えてから確かめる） | [#312](https://github.com/autonomy-local/tenkyu/issues/312) |
+| 管理画面（`/admin/*`）で、別オリジンのスクリプト・インラインスクリプト・インラインスタイルが遮断されていること（`/admin/assets/*` など同一オリジンのスクリプトは `script-src 'self'` で許可する） | `src/csp.ts`（`CSP_HEADER`）<br>`src/admin/ui.ts` | 未確認（`Report-Only` の間は遮断しない。強制適用に切り替えてから確かめる） | [#312](https://github.com/autonomy-local/tenkyu/issues/312) |
+
+### CSP の値
+
+- **ログイン・認証画面（`/auth/*`、`src/ui/`）**：
+  ```text
+  default-src 'self'; script-src 'self'; style-src 'self' 'sha256-<ビルド時生成スタイルシートの SHA-256>'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+  ```
+  `src/ui/layout.tsx` は外部通信を避けるためビルド済み CSS（`src/ui/generated/styles.ts`）を `<style>` に埋め込む。`'unsafe-inline'` は使わず、`src/csp.ts` の `getAuthCsp` でその静的 CSS 文字列の SHA-256 ハッシュを計算して許可する。
+- **管理画面（`/admin/*`、`admin-ui/`）**：
+  ```text
+  default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+  ```
+  `admin-ui/` は Vite + Solid.js + vanilla-extract で外部 JS/CSS（`/admin/assets/*`）にビルドされ、インラインのスクリプト・スタイルを持たないため `'self'` のみで動作する。
+
+### 段階的な導入と確かめ方
+
+1. **段階的切り替え（`Report-Only` → 本番適用）**：新しく CSP を導入または厳格化するときは、まず `Content-Security-Policy-Report-Only` ヘッダーでテスト環境に配備し、ブラウザで操作して違反報告・コンソールエラー・`securitypolicyviolation` イベントが出ないことを確かめてから `Content-Security-Policy` ヘッダーに切り替える。
+   - **現在の状態：`Report-Only`**（#312 の初回配備）。ヘッダー名は `src/csp.ts` の `CSP_HEADER` で一か所にまとめている。
+   - 強制適用への切り替え：テスト環境（Bunko の転送を通ったログイン画面を含む）で違反が無いことを確かめたら、別の PR で `CSP_HEADER` を `"Content-Security-Policy"` に変え、`test/csp.test.ts` の期待値も同じ PR で入れ替える。
+   - 注意：`Report-Only` の間は違反を報告するだけで遮断しない。XSS やクリックジャッキング（`frame-ancestors`）への守りは、強制適用に切り替えてから効く。
+2. **手元での確かめ方**：
+   - 単体テスト：`pnpm exec vitest run test/csp.test.ts` で、ログイン画面（`/auth/login`・`/auth/code`・`/auth/logout`・エラー再表示）と管理画面（`/admin/*`）の HTML 応答に `CSP_HEADER`（現在は `Content-Security-Policy-Report-Only`）のヘッダーが付くこと、および `<style>` の SHA-256 ハッシュが一致することを確かめる。
+   - 実ブラウザ確認：`wrangler dev` を起動し、Playwright 等でログイン画面および管理画面（ビルド済み `admin-ui/dist`）を開き、`securitypolicyviolation` イベントおよびコンソールエラーが 0 件であることを確かめる。
