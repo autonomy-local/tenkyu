@@ -62,8 +62,10 @@
 
 | 項目 | 見る場所 | 結果 | Issue |
 | --- | --- | --- | --- |
-| ログイン・認証画面（`/auth/*`）の HTML 応答に適切な CSP ヘッダーが付与され、インラインスクリプトや外部スクリプトの実行が遮断されていること | `src/csp.ts`<br>`src/routes/auth.ts`<br>`src/ui/layout.tsx`<br>`test/csp.test.ts` | ✓ 確認済み（`getAuthCsp` が `<style>` 埋め込み用 SHA-256 ハッシュのみを許可する `style-src` を生成し、`/auth/*` の HTML 応答に付与することを `test/csp.test.ts` で確認） | [#312](https://github.com/autonomy-local/tenkyu/issues/312) |
-| 管理画面（`/admin/*`）の HTML 応答に適切な CSP ヘッダーが付与され、外部スクリプト・インラインスクリプト・インラインスタイルが遮断されていること | `src/csp.ts`<br>`src/admin/ui.ts`<br>`admin-ui/index.html`<br>`test/csp.test.ts` | ✓ 確認済み（`serveAdminUi` が HTML 応答に `ADMIN_CSP` を付与することを `test/csp.test.ts` で確認） | [#312](https://github.com/autonomy-local/tenkyu/issues/312) |
+| ログイン・認証画面（`/auth/*`）の HTML 応答に CSP のヘッダー（現在は `Content-Security-Policy-Report-Only`）が付与されていること | `src/csp.ts`<br>`src/routes/auth.ts`<br>`src/ui/layout.tsx`<br>`test/csp.test.ts` | ✓ 確認済み（`getAuthCsp` が `<style>` 埋め込み用 SHA-256 ハッシュのみを許可する `style-src` を生成し、`/auth/*` の HTML 応答に付与することを `test/csp.test.ts` で確認） | [#312](https://github.com/autonomy-local/tenkyu/issues/312) |
+| 管理画面（`/admin/*`）の HTML 応答に CSP のヘッダー（現在は `Content-Security-Policy-Report-Only`）が付与されていること | `src/csp.ts`<br>`src/admin/ui.ts`<br>`admin-ui/index.html`<br>`test/csp.test.ts` | ✓ 確認済み（`serveAdminUi` が HTML 応答に `ADMIN_CSP` を付与することを `test/csp.test.ts` で確認） | [#312](https://github.com/autonomy-local/tenkyu/issues/312) |
+| ログイン・認証画面（`/auth/*`）で、インラインスクリプトや外部スクリプトの実行が遮断されていること | `src/csp.ts`（`CSP_HEADER`）<br>`src/routes/auth.ts` | 未確認（`Report-Only` の間は遮断しない。強制適用に切り替えてから確かめる） | [#312](https://github.com/autonomy-local/tenkyu/issues/312) |
+| 管理画面（`/admin/*`）で、外部スクリプト・インラインスクリプト・インラインスタイルが遮断されていること | `src/csp.ts`（`CSP_HEADER`）<br>`src/admin/ui.ts` | 未確認（`Report-Only` の間は遮断しない。強制適用に切り替えてから確かめる） | [#312](https://github.com/autonomy-local/tenkyu/issues/312) |
 
 ### CSP の値
 
