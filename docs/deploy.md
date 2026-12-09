@@ -28,6 +28,19 @@ fork した人が同じ構成を自分の Cloudflare アカウントに立てら
 - 呼び出し先のリソースが存在しないと呼び出し側のバインドや通信が成立しないため、依存関係の上流となる Tenkyu を常に先行して配備します。
 - 後方互換性を保ちながら Tenkyu を先行更新することで、呼び出し元サービスの中断を防ぎます（ADR 0017）。
 
+### Bunko（MizuchoLedger）とつなぐときの初回配備順
+
+Tenkyu が主体の台帳として Bunko の `MizuchoLedger`（`LEDGER` バインディング）を呼ぶ構成では、Tenkyu と Bunko が**互いに Service Binding で参照し合う**ため、どちらの Worker も存在しない初回だけは片方を仮の状態で先に作成する必要があります。
+
+- Bunko とつなぐときの Pulumi 設定値：
+  - `principalsBackend = "mizucho"`
+  - `ledgerServiceName = "web"`（Bunko の Worker 名）
+  - `ledgerEntrypoint = "MizuchoLedger"`
+- 初回の配備の順：
+  1. **Tenkyu の仮作成**：`ledgerServiceName` を空（または `principalsBackend = "d1"`、`allowPlaceholderWorker: true`）にした状態で `just infra-up cloudflare <スタック名>` を実行し、Tenkyu の Worker（仮コードでも可）と D1 を先に作成する（Tenkyu が先に存在しないと Bunko の Service Binding が通らないため）
+  2. **Bunko の配備**：Bunko 側（Worker 名 `web`、`MizuchoLedger` エントリポイントを含む）を配備する
+  3. **Tenkyu の本設定反映とコード配備**：Tenkyu の Pulumi 設定に `principalsBackend = "mizucho"`、`ledgerServiceName = "web"`、`ledgerEntrypoint = "MizuchoLedger"` を設定して `just infra-up cloudflare <スタック名>` を実行し、続けて D1 マイグレーションと `npx wrangler deploy --keep-vars` で Tenkyu 本体を配備する
+
 ---
 
 ## 手順
@@ -60,7 +73,8 @@ fork した人が同じ構成を自分の Cloudflare アカウントに立てら
    | `firebaseEnabled` | Firebase ログインの有効/無効（ADR 0008・#268 により本番は `"false"`） | `"false"` |
    | `mailer` | メール送信の実装（`resend` または `memory`） | `resend` |
    | `mailFrom` | 確認コードメールの差出人 | なし |
-   | `ledgerServiceName` | Mizucho Worker への Service Binding 名（`LEDGER`） | なし |
+   | `ledgerServiceName` | Mizucho Worker への Service Binding 名（`LEDGER`、Bunko の場合は `web`） | なし |
+   | `ledgerEntrypoint` | Mizucho Worker 側の名前付きエントリポイント（Bunko の場合は `MizuchoLedger`） | なし |
 
 5. 秘密の値を暗号化して設定する（下の「秘密の値」の手順に従い `pulumi config set --secret` で入れる）
 6. Worker 本体をビルドする：Pulumi の更新で本体コードが仮コードで上書きされないよう、事前に `npx wrangler deploy --dry-run --outdir dist/worker` でバンドルを作る（初回のプレビューのみ `allowPlaceholderWorker: true` でも可）

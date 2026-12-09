@@ -12,6 +12,7 @@
 - **Pulumi**: D1 データベース、Cloudflare Access ポリシー、Worker の基本設定、Service Bindings の結び付け、秘密の値の宣言。
 - **wrangler**: Worker アプリケーションコードの配備、D1 マイグレーションの適用。
 - **配備順序（厳守）**: 複数サービスが連携する構成において、依存関係の上流となる **Tenkyu（auth Worker）を常に先行して配備** し、その後に呼び出し側の各サービス（Bunko、engawa 等）を配備します。Bunko とつなぐときは **Tenkyu の Pulumi → D1 のマイグレーション → Tenkyu → Bunko** の順に進めます。
+  - **初回の相互バインド時の注意**: Tenkyu が台帳として Bunko の `MizuchoLedger`（`LEDGER`）を呼ぶため、初回配備時だけは双方の Worker が未作成の状態を解消する必要があります。先に `ledgerServiceName` 未設定（仮コード `allowPlaceholderWorker: true` 可）で Tenkyu Worker を作成 → Bunko（`web`）を配備 → Tenkyu に `principalsBackend = "mizucho"`・`ledgerServiceName = "web"`・`ledgerEntrypoint = "MizuchoLedger"` を設定して Pulumi 更新・本体配備、の順で進めます（詳細は [docs/deploy.md](../deploy.md#bunkomizucholedgerとつなぐときの初回配備順)）。
 
 ```
 [Tenkyu (auth Worker)] (先に配備)
