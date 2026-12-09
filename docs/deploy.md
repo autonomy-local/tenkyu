@@ -36,17 +36,36 @@ fork した人が同じ構成を自分の Cloudflare アカウントに立てら
 
 ### Pulumi の準備
 
-配備先の構成は `infra/cloudflare/`（Pulumi、TypeScript）にあります。D1 データベース、Worker の設定（`tenkyu`、`workers.dev` とプレビュー URL の無効化、Cron Trigger `30 18 * * *`）、Service Bindings（`DB`、`LEDGER`）、環境変数・秘密の値を管理します（Cloudflare Access は #81 で足します）。
+配備先の構成は `infra/cloudflare/`（Pulumi、TypeScript）にあります。D1 データベース、Worker の設定（`tenkyu` / `tenkyu-staging`、`workers.dev` とプレビュー URL の無効化、Cron Trigger `30 18 * * *`）、Service Bindings（`DB`、`LEDGER`）、環境変数・秘密の値を管理します（Cloudflare Access は #81 で足します）。
+
+#### テスト環境（staging）と本番（production）の分け方
+
+1つの Cloudflare アカウントの中で、Worker・D1・ホスト名の**名前**と Pulumi のスタックでテスト環境と本番を分けます（#309）。本番の操作には、本番だけに権限を絞った別の API トークンを使います。
+
+| 項目 | テスト環境（`staging`） | 本番（`production`） | 置き場所 |
+| --- | --- | --- | --- |
+| Pulumi スタック | `staging`（`Pulumi.staging.yaml`） | `production`（`Pulumi.production.yaml`） | `infra/cloudflare/`（`.gitignore` 済み） |
+| Worker 名 | `tenkyu-staging` | `tenkyu` | `wrangler.toml`（`[env.staging]` / 既定）・`workerName` |
+| D1 名 | `tenkyu-db-staging` | `tenkyu-db` | `wrangler.toml`（`[env.staging]` / 既定）・`databaseName` |
+| D1 `database_id` | Pulumi 出力 `d1DatabaseId` | Pulumi 出力 `d1DatabaseId` | リポジトリには仮値 `0000...` のみ置き、実 ID は Pulumi 出力をローカルで反映（コミットしない） |
+| ビルドコマンド | `npx wrangler deploy --env staging --dry-run --outdir dist/worker` | `npx wrangler deploy --dry-run --outdir dist/worker` | `dist/worker/`（`.gitignore` 済み） |
+| インフラ反映 | `just infra-up cloudflare staging` | `just infra-up cloudflare production` | `infra/cloudflare/` |
+| マイグレーション | `npx wrangler d1 migrations apply tenkyu-db-staging --env staging --remote` | `npx wrangler d1 migrations apply tenkyu-db --remote` | `migrations/` |
+| コード配備 | `npx wrangler deploy --env staging --keep-vars` | `npx wrangler deploy --keep-vars` | `wrangler.toml` |
+
+> 呼び出し側（Bunko 等）の `services` バインディングも、テスト環境では `tenkyu-staging`、本番では `tenkyu` に向けて分けます。
 
 1. 開発シェルに入る：`nix develop .#cloud`（Pulumi の CLI が入り、状態の置き場所 `PULUMI_BACKEND_URL` がリポジトリの `.pulumi-state/` になる。[environment.md](environment.md)）
 2. 状態の暗号化の合言葉を決めて入れる：`export PULUMI_CONFIG_PASSPHRASE=...`（`.envrc.local` に置く。リポジトリに入れない）
-3. Cloudflare の API トークンを作って入れる：`export CLOUDFLARE_API_TOKEN=...`。権限は「D1：編集」および「Workers スクリプト：編集」に絞る
-4. スタックを作る：
+3. Cloudflare の API トークンを作って入れる：`export CLOUDFLARE_API_TOKEN=...`。権限は「D1：編集」および「Workers スクリプト：編集」に絞る（本番用とテスト環境用でトークンを分ける）
+4. スタックを作る（例：`staging` / `production`）：
    ```sh
    cd infra/cloudflare
-   cp Pulumi.example.yaml Pulumi.dev.yaml   # Pulumi.<スタック名>.yaml は .gitignore 済み
-   pulumi stack init dev                    # 写した後に作る（暗号化の salt が同じファイルに足される）
-   pulumi config set accountId <アカウントの ID> --stack dev
+   cp Pulumi.example.yaml Pulumi.staging.yaml   # Pulumi.<スタック名>.yaml は .gitignore 済み
+   pulumi stack init staging                    # 写した後に作る（暗号化の salt が同じファイルに足される）
+   pulumi config set accountId <アカウントの ID> --stack staging
+   pulumi config set workerName tenkyu-staging --stack staging
+   pulumi config set databaseName tenkyu-db-staging --stack staging
    ```
    主な設定項目（`Pulumi.example.yaml` 参照）：
 
