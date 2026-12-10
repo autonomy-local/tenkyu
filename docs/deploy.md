@@ -48,7 +48,7 @@ fork した人が同じ構成を自分の Cloudflare アカウントに立てら
 | Worker 名 | `tenkyu-staging` | `tenkyu` | `wrangler.toml`（`[env.staging]` / 既定）・`workerName` |
 | D1 名 | `tenkyu-db-staging` | `tenkyu-db` | `wrangler.toml`（`[env.staging]` / 既定）・`databaseName` |
 | D1 `database_id` | Pulumi 出力 `d1DatabaseId` | Pulumi 出力 `d1DatabaseId` | リポジトリには仮値 `0000...` のみ置き、実 ID は Pulumi 出力をローカルで反映（コミットしない） |
-| ビルドコマンド | `pnpm run build && npx wrangler deploy --env staging --dry-run --outdir dist/worker` | `pnpm run build && npx wrangler deploy --dry-run --outdir dist/worker` | `admin-ui/dist/`・`dist/worker/`（`.gitignore` 済み） |
+| ビルドコマンド | `pnpm install --frozen-lockfile && pnpm run build && npx wrangler deploy --env staging --dry-run --outdir dist/worker` | `pnpm install --frozen-lockfile && pnpm run build && npx wrangler deploy --dry-run --outdir dist/worker` | `admin-ui/dist/`・`dist/worker/`（`.gitignore` 済み） |
 | インフラ反映 | `just infra-up cloudflare staging` | `just infra-up cloudflare production` | `infra/cloudflare/` |
 | マイグレーション | `npx wrangler d1 migrations apply tenkyu-db-staging --env staging --remote` | `npx wrangler d1 migrations apply tenkyu-db --remote` | `migrations/` |
 | コード配備 | `npx wrangler deploy --env staging --keep-vars` | `npx wrangler deploy --keep-vars` | `wrangler.toml` |
@@ -56,7 +56,7 @@ fork した人が同じ構成を自分の Cloudflare アカウントに立てら
 
 > 呼び出し側（Bunko 等）の `services` バインディングも、テスト環境では `tenkyu-staging`、本番では `tenkyu` に向けて分けます。
 
-1. 開発シェルに入る：`nix develop .#cloud`（Pulumi の CLI が入り、状態の置き場所 `PULUMI_BACKEND_URL` がリポジトリの `.pulumi-state/` になる。[environment.md](environment.md)）
+1. 開発シェルに入る：`nix develop`（既定のシェル。手順 6・9 の `pnpm` と Node が入る `ts` と、Pulumi の CLI が入る `cloud` の両方を含む。Pulumi の CLI が入り、状態の置き場所 `PULUMI_BACKEND_URL` がリポジトリの `.pulumi-state/` になる。[environment.md](environment.md)）
 2. 状態の暗号化の合言葉を決めて入れる：`export PULUMI_CONFIG_PASSPHRASE=...`（`.envrc.local` に置く。リポジトリに入れない）
 3. Cloudflare の API トークンを作って入れる：`export CLOUDFLARE_API_TOKEN=...`。権限は「D1：編集」および「Workers スクリプト：編集」に絞る（本番用とテスト環境用でトークンを分ける）
 4. スタックを作る（例：`staging` / `production`）：
@@ -91,15 +91,16 @@ fork した人が同じ構成を自分の Cloudflare アカウントに立てら
    > **Workers の observability について**：`infra/cloudflare/monitoring.ts` のエラー監視通知（`workers_observability_alert`）は Workers の observability を前提とするため、Pulumi（`observability: { enabled: true }`）と `wrangler.toml`（`[observability] enabled = true`）の双方で既定で有効にしています。
 
 5. 秘密の値を暗号化して設定する（下の「秘密の値」の手順に従い `pulumi config set --secret ... --stack <スタック名>` で入れる）
-6. リポジトリの根に戻り（`cd ../..`）、管理画面と Worker 本体をビルドする：まず `pnpm run build` で管理画面（`admin-ui/dist`）を作り、次に Pulumi の更新で本体コードが仮コードで上書きされないようバンドルを作る（テスト環境：`npx wrangler deploy --env staging --dry-run --outdir dist/worker`、本番：`npx wrangler deploy --dry-run --outdir dist/worker`。初回のプレビューのみ `allowPlaceholderWorker: true` でも可）
+6. リポジトリの根に戻り（`cd ../..`）、管理画面と Worker 本体をビルドする：まず `pnpm install --frozen-lockfile` で依存を入れ、`pnpm run build` で管理画面（`admin-ui/dist`）を作り、次に Pulumi の更新で本体コードが仮コードで上書きされないようバンドルを作る（テスト環境：`npx wrangler deploy --env staging --dry-run --outdir dist/worker`、本番：`npx wrangler deploy --dry-run --outdir dist/worker`。初回のプレビューのみ `allowPlaceholderWorker: true` でも可）
 7. 差分を見る：リポジトリの根で `just infra-preview cloudflare <スタック名>`（例：`just infra-preview cloudflare staging`）。`D1Database` と `WorkersScript` などの差分が出ることを確かめる
 8. 作る：`just infra-up cloudflare <スタック名>`。出力の `d1DatabaseId` を `wrangler.toml` の対応する `database_id`（テスト環境は `[[env.staging.d1_databases]]`、本番は既定の `[[d1_databases]]`）に手元で入れ、マイグレーションは wrangler で当てる。**`--env` を省くと本番の D1 に当たるので、テスト環境では必ず付ける**
    - テスト環境：`npx wrangler d1 migrations apply tenkyu-db-staging --env staging --remote`
    - 本番：`npx wrangler d1 migrations apply tenkyu-db --remote`
-9. 通常のコード配備（`wrangler`）：リポジトリの根で `pnpm run build` を実行したあと、Pulumi で設定した `PRINCIPALS_BACKEND`・`MAILER`・`MAIL_FROM`・秘密の値を消さないよう **`--keep-vars`** を付けて配備する（D1 とレート制限は `wrangler.toml` の宣言で保たれる）
+9. 通常のコード配備（`wrangler`）：リポジトリの根で `pnpm run build` を実行したあと、Pulumi で設定した `MAILER`・`MAIL_FROM`・秘密の値などを消さないよう **`--keep-vars`** を付けて配備する（D1 とレート制限は `wrangler.toml` の宣言で保たれる）
    - テスト環境：`npx wrangler deploy --env staging --keep-vars`
    - 本番：`npx wrangler deploy --keep-vars`
-   - **`LEDGER`（Service Binding）を使う場合の注意**：`--keep-vars` が残すのは環境変数（vars）と秘密の値だけで、`LEDGER` などの Service Binding は残らない。`ledgerServiceName` を設定している環境では、`wrangler.toml` の該当環境（`[[services]]` / `[[env.staging.services]]`）にも `binding = "LEDGER"` を宣言しておくか、配備後に手順 6 のバンドルを作り直して `just infra-up cloudflare <スタック名>` を再実行する
+   - **`wrangler.toml` に書いた vars は `--keep-vars` でも上書きされる**：テスト環境は `[env.staging.vars]` を置かないので、Pulumi の値がそのまま残る。本番は既定の `[vars]`（`PRINCIPALS_BACKEND = "d1"`・`FIREBASE_ENABLED = "false"`。手元の開発とテストもこの値を読む）が配備のたびに入るので、本番の Pulumi の `principalsBackend`・`firebaseEnabled` は `wrangler.toml` と同じ値にする。本番で `mizucho` に切り替えるときは、`wrangler.toml` の `[vars]` も同じ PR で変える
+   - **`LEDGER`（Service Binding）を使う場合の注意**：`--keep-vars` が残すのは環境変数（vars）と秘密の値だけで、`LEDGER` などの Service Binding は残らない。`ledgerServiceName` を設定している環境では、`wrangler.toml` の該当環境（`[[services]]` / `[[env.staging.services]]`）にも `binding = "LEDGER"` を宣言しておくか、配備後に手順 6 のバンドルを作り直し、`infra/cloudflare` で `pulumi up --refresh --stack <スタック名>` を実行する（`--refresh` を付けないと、Pulumi の記録に `LEDGER` が残っているため差分なしと判断され、結び付け直されない）。どちらの場合も、配備後に Cloudflare の設定の画面（Worker の「Bindings」）で `LEDGER` が `ledgerServiceName` の宛先で残っていることを確かめる
 10. 呼ぶ側のサービス（`engawa`、`bunko` 等）では、出力された `workerScriptName`（既定 `tenkyu`）に対して Service Binding（例：`binding = "AUTH"`, `service = "tenkyu"`）を設定する
 
 D1 には `protect` を付けています。消すときは `index.ts` の `protect` を外してから `pulumi destroy` します。`WorkersScript` は `keepAssets: true` と `keepBindings: ["assets"]` を指定し、Pulumi 更新時も `ASSETS` の配備を保持します。型の検査は `just infra-typecheck` です。
