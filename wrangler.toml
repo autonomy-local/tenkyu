@@ -39,6 +39,10 @@ name = "LOGIN_IP_RATE_LIMITER"
 namespace_id = "1001"
 simple = { limit = 10, period = 60 }
 
+# Workers の observability（#65 のエラー率通知 workers_observability_alert の前提）
+[observability]
+enabled = true
+
 # テスト環境（staging）。1つの Cloudflare アカウント内で名前により本番と分離する（#309）
 [env.staging]
 name = "tenkyu-staging"

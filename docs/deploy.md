@@ -80,6 +80,11 @@ fork した人が同じ構成を自分の Cloudflare アカウントに立てら
    | `mailer` | メール送信の実装（`resend` または `memory`） | `resend` |
    | `mailFrom` | 確認コードメールの差出人 | なし |
    | `ledgerServiceName` | Mizucho Worker への Service Binding 名（`LEDGER`） | なし |
+   | `identityRegisterAllowedServices` | `POST /identities/register` を許すサービス識別子（カンマ区切り、例：`bunko`） | なし |
+   | `compatibilityFlags` | Worker の互換フラグ（ML-DSA-87 署名鍵の読み込みに必須） | `["webcrypto_modern_algorithms"]` |
+   | `observabilityEnabled` | Workers の observability を有効にするか（`monitoring.ts` の通知の前提） | `true` |
+
+   > **Workers の observability について**：`infra/cloudflare/monitoring.ts` のエラー監視通知（`workers_observability_alert`）は Workers の observability を前提とするため、Pulumi（`observability: { enabled: true }`）と `wrangler.toml`（`[observability] enabled = true`）の双方で既定で有効にしています。
 
 5. 秘密の値を暗号化して設定する（下の「秘密の値」の手順に従い `pulumi config set --secret` で入れる）
 6. Worker 本体をビルドする：Pulumi の更新で本体コードが仮コードで上書きされないよう、事前に `npx wrangler deploy --dry-run --outdir dist/worker` でバンドルを作る（初回のプレビューのみ `allowPlaceholderWorker: true` でも可）
