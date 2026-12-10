@@ -52,6 +52,7 @@ fork した人が同じ構成を自分の Cloudflare アカウントに立てら
 | インフラ反映 | `just infra-up cloudflare staging` | `just infra-up cloudflare production` | `infra/cloudflare/` |
 | マイグレーション | `npx wrangler d1 migrations apply tenkyu-db-staging --env staging --remote` | `npx wrangler d1 migrations apply tenkyu-db --remote` | `migrations/` |
 | コード配備 | `npx wrangler deploy --env staging --keep-vars` | `npx wrangler deploy --keep-vars` | `wrangler.toml` |
+| レート制限の namespace | `1002` | `1001` | `wrangler.toml`（`[[env.staging.ratelimits]]` / 既定）・`loginRateLimitNamespaceId` |
 
 > 呼び出し側（Bunko 等）の `services` バインディングも、テスト環境では `tenkyu-staging`、本番では `tenkyu` に向けて分けます。
 
@@ -66,7 +67,9 @@ fork した人が同じ構成を自分の Cloudflare アカウントに立てら
    pulumi config set accountId <アカウントの ID> --stack staging
    pulumi config set workerName tenkyu-staging --stack staging
    pulumi config set databaseName tenkyu-db-staging --stack staging
+   pulumi config set loginRateLimitNamespaceId 1002 --stack staging
    ```
+   本番は `production` スタックを同じ手順で作り、`workerName`・`databaseName`・`loginRateLimitNamespaceId` は既定（`tenkyu`・`tenkyu-db`・`1001`）のままにします。以下の手順の `<スタック名>` は `staging` か `production`、Wrangler の環境は上の表のとおりです（テスト環境は `--env staging` を付け、本番は付けません）。
    主な設定項目（`Pulumi.example.yaml` 参照）：
 
    | 設定 | 中身 | 既定 |
@@ -75,7 +78,8 @@ fork した人が同じ構成を自分の Cloudflare アカウントに立てら
    | `databaseName` | D1 の名前。`wrangler.toml` の `database_name` と合わせる | `tenkyu-db` |
    | `primaryLocationHint` | D1 を置く地域の希望（ADR 0017：アジア太平洋） | `apac` |
    | `workerName` | Worker のスクリプト名（`wrangler.toml` の `name` と合わせる） | `tenkyu` |
-   | `principalsBackend` | 主体の台帳の実装（`d1` または `mizucho`） | `d1` |
+   | `loginRateLimitNamespaceId` | ログインのレート制限の namespace（`wrangler.toml` の `namespace_id` と合わせる） | `1001` |
+   | `principalsBackend` | 主体の台帳の実装（`d1` または `mizucho`）。vars は Pulumi を正とし、`wrangler.toml` の `[env.staging]` には書かない | `d1` |
    | `firebaseEnabled` | Firebase ログインの有効/無効（ADR 0008・#268 により本番は `"false"`） | `"false"` |
    | `mailer` | メール送信の実装（`resend` または `memory`） | `resend` |
    | `mailFrom` | 確認コードメールの差出人 | なし |
@@ -86,11 +90,15 @@ fork した人が同じ構成を自分の Cloudflare アカウントに立てら
 
    > **Workers の observability について**：`infra/cloudflare/monitoring.ts` のエラー監視通知（`workers_observability_alert`）は Workers の observability を前提とするため、Pulumi（`observability: { enabled: true }`）と `wrangler.toml`（`[observability] enabled = true`）の双方で既定で有効にしています。
 
-5. 秘密の値を暗号化して設定する（下の「秘密の値」の手順に従い `pulumi config set --secret` で入れる）
-6. Worker 本体をビルドする：Pulumi の更新で本体コードが仮コードで上書きされないよう、事前に `npx wrangler deploy --dry-run --outdir dist/worker` でバンドルを作る（初回のプレビューのみ `allowPlaceholderWorker: true` でも可）
-7. 差分を見る：リポジトリの根で `just infra-preview cloudflare dev`。`D1Database` と `WorkersScript` などの差分が出ることを確かめる
-8. 作る：`just infra-up cloudflare dev`。出力の `d1DatabaseId` を `wrangler.toml` の `database_id` に入れ、マイグレーションは wrangler で当てる（`wrangler d1 migrations apply tenkyu-db --remote`）
-9. 通常のコード配備（`wrangler`）：Pulumi で設定した `MAILER`・`MAIL_FROM`・`LEDGER`・秘密の値を消さないよう、**`npx wrangler deploy --keep-vars`** で配備する
+5. 秘密の値を暗号化して設定する（下の「秘密の値」の手順に従い `pulumi config set --secret ... --stack <スタック名>` で入れる）
+6. Worker 本体をビルドする：Pulumi の更新で本体コードが仮コードで上書きされないよう、事前にバンドルを作る（テスト環境：`npx wrangler deploy --env staging --dry-run --outdir dist/worker`、本番：`npx wrangler deploy --dry-run --outdir dist/worker`。初回のプレビューのみ `allowPlaceholderWorker: true` でも可）
+7. 差分を見る：リポジトリの根で `just infra-preview cloudflare <スタック名>`（例：`just infra-preview cloudflare staging`）。`D1Database` と `WorkersScript` などの差分が出ることを確かめる
+8. 作る：`just infra-up cloudflare <スタック名>`。出力の `d1DatabaseId` を `wrangler.toml` の対応する `database_id`（テスト環境は `[[env.staging.d1_databases]]`、本番は既定の `[[d1_databases]]`）に手元で入れ、マイグレーションは wrangler で当てる。**`--env` を省くと本番の D1 に当たるので、テスト環境では必ず付ける**
+   - テスト環境：`npx wrangler d1 migrations apply tenkyu-db-staging --env staging --remote`
+   - 本番：`npx wrangler d1 migrations apply tenkyu-db --remote`
+9. 通常のコード配備（`wrangler`）：Pulumi で設定した `MAILER`・`MAIL_FROM`・`LEDGER`・秘密の値を消さないよう、**`--keep-vars`** を付けて配備する
+   - テスト環境：`npx wrangler deploy --env staging --keep-vars`
+   - 本番：`npx wrangler deploy --keep-vars`
 10. 呼ぶ側のサービス（`engawa`、`bunko` 等）では、出力された `workerScriptName`（既定 `tenkyu`）に対して Service Binding（例：`binding = "AUTH"`, `service = "tenkyu"`）を設定する
 
 D1 には `protect` を付けています。消すときは `index.ts` の `protect` を外してから `pulumi destroy` します。`WorkersScript` は `keepAssets: true` と `keepBindings: ["assets"]` を指定し、Pulumi 更新時も `ASSETS` の配備を保持します。型の検査は `just infra-typecheck` です。
@@ -111,9 +119,10 @@ D1 には `protect` を付けています。消すときは `index.ts` の `prot
 
 ```sh
 cd infra/cloudflare
-pulumi config set --secret emailHashKey "<ランダムな鍵>" --stack dev
-pulumi config set --secret pairwiseKey "<ランダムな鍵>" --stack dev
-pulumi config set --secret resendApiKey "<Resend API キー>" --stack dev
+# <スタック名> はテスト環境なら staging、本番なら production
+pulumi config set --secret emailHashKey "<ランダムな鍵>" --stack <スタック名>
+pulumi config set --secret pairwiseKey "<ランダムな鍵>" --stack <スタック名>
+pulumi config set --secret resendApiKey "<Resend API キー>" --stack <スタック名>
 ```
 
 #### 署名の鍵の版

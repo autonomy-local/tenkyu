@@ -24,6 +24,9 @@ const compatibilityFlags = config.getObject<string[]>("compatibilityFlags") ?? [
 ];
 const observabilityEnabled = config.getBoolean("observabilityEnabled") ?? true;
 const principalsBackend = config.get("principalsBackend") ?? "d1";
+// ログインのレート制限の namespace。同じアカウントの staging と本番でカウンターを共有しないよう、スタックごとに分ける（wrangler.toml と合わせる）
+const loginRateLimitNamespaceId =
+  config.get("loginRateLimitNamespaceId") ?? "1001";
 const firebaseEnabled = config.get("firebaseEnabled") ?? "false";
 const mailer = config.get("mailer") ?? "resend";
 const mailFrom = config.get("mailFrom");
@@ -78,7 +81,7 @@ const bindings: pulumi.Input<cloudflare.types.input.WorkersScriptBinding>[] = [
   {
     name: "LOGIN_IP_RATE_LIMITER",
     type: "ratelimit",
-    namespaceId: "1001",
+    namespaceId: loginRateLimitNamespaceId,
     simple: {
       limit: 10,
       period: 60,

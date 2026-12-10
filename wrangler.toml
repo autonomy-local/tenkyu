@@ -58,11 +58,11 @@ database_name = "tenkyu-db-staging"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
 
-[env.staging.vars]
-PRINCIPALS_BACKEND = "d1"
-FIREBASE_ENABLED = "false"
+# [env.staging.vars] は置かない。staging の vars（PRINCIPALS_BACKEND・FIREBASE_ENABLED など）は Pulumi の staging スタックを正とする。
+# ここに書くと `wrangler deploy --env staging --keep-vars` が同名の値を上書きし、Pulumi で入れた値（例：mizucho）が消える
 
+# レート制限のカウンターを本番（1001）と共有しないよう、namespace を分ける。Pulumi の loginRateLimitNamespaceId と合わせる
 [[env.staging.ratelimits]]
 name = "LOGIN_IP_RATE_LIMITER"
-namespace_id = "1001"
+namespace_id = "1002"
 simple = { limit = 10, period = 60 }
