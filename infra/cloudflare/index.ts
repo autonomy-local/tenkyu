@@ -19,12 +19,19 @@ const primaryLocationHint = config.get("primaryLocationHint") ?? "apac";
 // Worker の基本設定
 const workerName = config.get("workerName") ?? "tenkyu";
 const compatibilityDate = config.get("compatibilityDate") ?? "2024-04-05";
+const compatibilityFlags = config.getObject<string[]>("compatibilityFlags") ?? [
+  "webcrypto_modern_algorithms",
+];
+const observabilityEnabled = config.getBoolean("observabilityEnabled") ?? true;
 const principalsBackend = config.get("principalsBackend") ?? "d1";
 const firebaseEnabled = config.get("firebaseEnabled") ?? "false";
 const mailer = config.get("mailer") ?? "resend";
 const mailFrom = config.get("mailFrom");
 const ledgerServiceName = config.get("ledgerServiceName");
 const ledgerEntrypoint = config.get("ledgerEntrypoint");
+const identityRegisterAllowedServices = config.get(
+  "identityRegisterAllowedServices",
+);
 const accessTeamDomain = config.get("accessTeamDomain");
 const access = setupAccessApp({ accountId, config });
 const adminHost = access.adminHost;
@@ -86,6 +93,7 @@ const optionalPlainVars: Array<[string, pulumi.Input<string> | undefined]> = [
   ["ADMIN_HOST", adminHost],
   ["ACCESS_TEAM_DOMAIN", accessTeamDomain],
   ["ACCESS_AUD", accessAud],
+  ["IDENTITY_REGISTER_ALLOWED_SERVICES", identityRegisterAllowedServices],
 ];
 for (const [name, text] of optionalPlainVars) {
   if (text !== undefined && (typeof text !== "string" || text.trim() !== "")) {
@@ -155,6 +163,10 @@ const worker = new cloudflare.WorkersScript("tenkyu-worker", {
   mainModule: path.basename(workerBundlePath),
   ...resolveWorkerCode(),
   compatibilityDate,
+  compatibilityFlags,
+  observability: {
+    enabled: observabilityEnabled,
+  },
   keepAssets: true,
   keepBindings: ["assets"],
   bindings,
