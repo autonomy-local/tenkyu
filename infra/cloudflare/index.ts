@@ -28,6 +28,7 @@ const firebaseEnabled = config.get("firebaseEnabled") ?? "false";
 const mailer = config.get("mailer") ?? "resend";
 const mailFrom = config.get("mailFrom");
 const ledgerServiceName = config.get("ledgerServiceName");
+const ledgerEntrypoint = config.get("ledgerEntrypoint");
 const identityRegisterAllowedServices = config.get(
   "identityRegisterAllowedServices",
 );
@@ -105,7 +106,10 @@ if (ledgerServiceName && ledgerServiceName.trim() !== "") {
   bindings.push({
     name: "LEDGER",
     type: "service",
-    service: ledgerServiceName,
+    service: ledgerServiceName.trim(),
+    ...(ledgerEntrypoint && ledgerEntrypoint.trim() !== ""
+      ? { entrypoint: ledgerEntrypoint.trim() }
+      : {}),
   });
 }
 
