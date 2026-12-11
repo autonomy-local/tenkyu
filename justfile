@@ -32,7 +32,7 @@ spec-issues dir:
 spec-issues-apply dir:
     python3 scripts/spec/spec_to_issues.py {{dir}} --apply
 
-# Pulumi：preview（例：just infra-preview cloudflare dev）
+# Pulumi：preview（例：just infra-preview cloudflare staging）
 infra-preview target stack:
     cd infra/{{target}} && npm install --no-audit --no-fund && pulumi preview --stack {{stack}}
 

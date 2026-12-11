@@ -42,3 +42,29 @@ simple = { limit = 10, period = 60 }
 # Workers の observability（#65 のエラー率通知 workers_observability_alert の前提）
 [observability]
 enabled = true
+
+# テスト環境（staging）。1つの Cloudflare アカウント内で名前により本番と分離する（#309）
+[env.staging]
+name = "tenkyu-staging"
+workers_dev = false
+preview_urls = false
+
+[env.staging.triggers]
+crons = ["30 18 * * *"]
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "tenkyu-db-staging"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# [env.staging.vars] は置かない。staging の vars（PRINCIPALS_BACKEND・FIREBASE_ENABLED など）は Pulumi の staging スタックを正とする。
+# ここに書くと `wrangler deploy --env staging --keep-vars` が同名の値を上書きし、Pulumi で入れた値（例：mizucho）が消える
+# なお、ledgerServiceName で LEDGER（Service Binding）を設定している場合は `--keep-vars` では残らないため、
+# 配備前に [[env.staging.services]] へ binding = "LEDGER" と同じ接続先（service）を宣言しておく（docs/deploy.md 手順 9）
+
+# レート制限のカウンターを本番（1001）と共有しないよう、namespace を分ける。Pulumi の loginRateLimitNamespaceId と合わせる
+[[env.staging.ratelimits]]
+name = "LOGIN_IP_RATE_LIMITER"
+namespace_id = "1002"
+simple = { limit = 10, period = 60 }

@@ -1,5 +1,5 @@
 # スタックの設定の例。写して Pulumi.<スタック名>.yaml にし、値を自分のものに置き換える（docs/deploy.md の「Pulumi の準備」）。
-#   cp Pulumi.example.yaml Pulumi.dev.yaml
+#   cp Pulumi.example.yaml Pulumi.staging.yaml
 # Pulumi.<スタック名>.yaml は .gitignore 済み。アカウントの ID や秘密の値をリポジトリに入れない。
 # API トークンはここに書かず、環境変数 CLOUDFLARE_API_TOKEN で渡す。
 #
@@ -18,6 +18,8 @@ config:
   tenkyu-cloudflare:primaryLocationHint: apac
   # Tenkyu Worker の名前（wrangler.toml の name と合わせる）
   tenkyu-cloudflare:workerName: tenkyu
+  # ログインのレート制限の namespace（wrangler.toml の namespace_id と合わせる。本番 1001、staging 1002）
+  tenkyu-cloudflare:loginRateLimitNamespaceId: "1001"
   # 主体の台帳の実装（d1 または mizucho）
   tenkyu-cloudflare:principalsBackend: d1
   # Firebase ログインの有効/無効（ADR 0008・#268 により本番は false）

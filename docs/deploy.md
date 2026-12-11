@@ -49,18 +49,40 @@ Tenkyu が主体の台帳として Bunko の `MizuchoLedger`（`LEDGER` バイ�
 
 ### Pulumi の準備
 
-配備先の構成は `infra/cloudflare/`（Pulumi、TypeScript）にあります。D1 データベース、Worker の設定（`tenkyu`、`workers.dev` とプレビュー URL の無効化、Cron Trigger `30 18 * * *`）、Service Bindings（`DB`、`LEDGER`）、環境変数・秘密の値を管理します（Cloudflare Access は #81 で足します）。
+配備先の構成は `infra/cloudflare/`（Pulumi、TypeScript）にあります。D1 データベース、Worker の設定（`tenkyu` / `tenkyu-staging`、`workers.dev` とプレビュー URL の無効化、Cron Trigger `30 18 * * *`）、Service Bindings（`DB`、`LEDGER`）、環境変数・秘密の値を管理します（Cloudflare Access は #81 で足します）。
 
-1. 開発シェルに入る：`nix develop .#cloud`（Pulumi の CLI が入り、状態の置き場所 `PULUMI_BACKEND_URL` がリポジトリの `.pulumi-state/` になる。[environment.md](environment.md)）
+#### テスト環境（staging）と本番（production）の分け方
+
+1つの Cloudflare アカウントの中で、Worker・D1・ホスト名の**名前**と Pulumi のスタックでテスト環境と本番を分けます（#309）。本番の操作には、本番だけに権限を絞った別の API トークンを使います。
+
+| 項目 | テスト環境（`staging`） | 本番（`production`） | 置き場所 |
+| --- | --- | --- | --- |
+| Pulumi スタック | `staging`（`Pulumi.staging.yaml`） | `production`（`Pulumi.production.yaml`） | `infra/cloudflare/`（`.gitignore` 済み） |
+| Worker 名 | `tenkyu-staging` | `tenkyu` | `wrangler.toml`（`[env.staging]` / 既定）・`workerName` |
+| D1 名 | `tenkyu-db-staging` | `tenkyu-db` | `wrangler.toml`（`[env.staging]` / 既定）・`databaseName` |
+| D1 `database_id` | Pulumi 出力 `d1DatabaseId` | Pulumi 出力 `d1DatabaseId` | リポジトリには仮値 `0000...` のみ置き、実 ID は Pulumi 出力をローカルで反映（コミットしない） |
+| ビルドコマンド | `pnpm install --frozen-lockfile && pnpm run build && npx wrangler deploy --env staging --dry-run --outdir dist/worker` | `pnpm install --frozen-lockfile && pnpm run build && npx wrangler deploy --dry-run --outdir dist/worker` | `admin-ui/dist/`・`dist/worker/`（`.gitignore` 済み） |
+| インフラ反映 | `just infra-up cloudflare staging` | `just infra-up cloudflare production` | `infra/cloudflare/` |
+| マイグレーション | `npx wrangler d1 migrations apply tenkyu-db-staging --env staging --remote` | `npx wrangler d1 migrations apply tenkyu-db --remote` | `migrations/` |
+| コード配備 | `npx wrangler deploy --env staging --keep-vars` | `npx wrangler deploy --keep-vars` | `wrangler.toml` |
+| レート制限の namespace | `1002` | `1001` | `wrangler.toml`（`[[env.staging.ratelimits]]` / 既定）・`loginRateLimitNamespaceId` |
+
+> 呼び出し側（Bunko 等）の `services` バインディングも、テスト環境では `tenkyu-staging`、本番では `tenkyu` に向けて分けます。
+
+1. 開発シェルに入る：`nix develop`（既定のシェル。手順 6・9 の `pnpm` と Node が入る `ts` と、Pulumi の CLI が入る `cloud` の両方を含む。Pulumi の CLI が入り、状態の置き場所 `PULUMI_BACKEND_URL` がリポジトリの `.pulumi-state/` になる。[environment.md](environment.md)）
 2. 状態の暗号化の合言葉を決めて入れる：`export PULUMI_CONFIG_PASSPHRASE=...`（`.envrc.local` に置く。リポジトリに入れない）
-3. Cloudflare の API トークンを作って入れる：`export CLOUDFLARE_API_TOKEN=...`。権限は「D1：編集」および「Workers スクリプト：編集」に絞る
-4. スタックを作る：
+3. Cloudflare の API トークンを作って入れる：`export CLOUDFLARE_API_TOKEN=...`。権限は「D1：編集」および「Workers スクリプト：編集」に絞る（本番用とテスト環境用でトークンを分ける）
+4. スタックを作る（例：`staging` / `production`）：
    ```sh
    cd infra/cloudflare
-   cp Pulumi.example.yaml Pulumi.dev.yaml   # Pulumi.<スタック名>.yaml は .gitignore 済み
-   pulumi stack init dev                    # 写した後に作る（暗号化の salt が同じファイルに足される）
-   pulumi config set accountId <アカウントの ID> --stack dev
+   cp Pulumi.example.yaml Pulumi.staging.yaml   # Pulumi.<スタック名>.yaml は .gitignore 済み
+   pulumi stack init staging                    # 写した後に作る（暗号化の salt が同じファイルに足される）
+   pulumi config set accountId <アカウントの ID> --stack staging
+   pulumi config set workerName tenkyu-staging --stack staging
+   pulumi config set databaseName tenkyu-db-staging --stack staging
+   pulumi config set loginRateLimitNamespaceId 1002 --stack staging
    ```
+   本番は `production` スタックを同じ手順で作り、`workerName`・`databaseName`・`loginRateLimitNamespaceId` は既定（`tenkyu`・`tenkyu-db`・`1001`）のままにします。以下の手順の `<スタック名>` は `staging` か `production`、Wrangler の環境は上の表のとおりです（テスト環境は `--env staging` を付け、本番は付けません）。
    主な設定項目（`Pulumi.example.yaml` 参照）：
 
    | 設定 | 中身 | 既定 |
@@ -69,7 +91,8 @@ Tenkyu が主体の台帳として Bunko の `MizuchoLedger`（`LEDGER` バイ�
    | `databaseName` | D1 の名前。`wrangler.toml` の `database_name` と合わせる | `tenkyu-db` |
    | `primaryLocationHint` | D1 を置く地域の希望（ADR 0017：アジア太平洋） | `apac` |
    | `workerName` | Worker のスクリプト名（`wrangler.toml` の `name` と合わせる） | `tenkyu` |
-   | `principalsBackend` | 主体の台帳の実装（`d1` または `mizucho`） | `d1` |
+   | `loginRateLimitNamespaceId` | ログインのレート制限の namespace（`wrangler.toml` の `namespace_id` と合わせる） | `1001` |
+   | `principalsBackend` | 主体の台帳の実装（`d1` または `mizucho`）。vars は Pulumi を正とし、`wrangler.toml` の `[env.staging]` には書かない | `d1` |
    | `firebaseEnabled` | Firebase ログインの有効/無効（ADR 0008・#268 により本番は `"false"`） | `"false"` |
    | `mailer` | メール送信の実装（`resend` または `memory`） | `resend` |
    | `mailFrom` | 確認コードメールの差出人 | なし |
@@ -81,11 +104,17 @@ Tenkyu が主体の台帳として Bunko の `MizuchoLedger`（`LEDGER` バイ�
 
    > **Workers の observability について**：`infra/cloudflare/monitoring.ts` のエラー監視通知（`workers_observability_alert`）は Workers の observability を前提とするため、Pulumi（`observability: { enabled: true }`）と `wrangler.toml`（`[observability] enabled = true`）の双方で既定で有効にしています。
 
-5. 秘密の値を暗号化して設定する（下の「秘密の値」の手順に従い `pulumi config set --secret` で入れる）
-6. Worker 本体をビルドする：Pulumi の更新で本体コードが仮コードで上書きされないよう、事前に `npx wrangler deploy --dry-run --outdir dist/worker` でバンドルを作る（初回のプレビューのみ `allowPlaceholderWorker: true` でも可）
-7. 差分を見る：リポジトリの根で `just infra-preview cloudflare dev`。`D1Database` と `WorkersScript` などの差分が出ることを確かめる
-8. 作る：`just infra-up cloudflare dev`。出力の `d1DatabaseId` を `wrangler.toml` の `database_id` に入れ、マイグレーションは wrangler で当てる（`wrangler d1 migrations apply tenkyu-db --remote`）
-9. 通常のコード配備（`wrangler`）：Pulumi で設定した `MAILER`・`MAIL_FROM`・`LEDGER`・秘密の値を消さないよう、**`npx wrangler deploy --keep-vars`** で配備する
+5. 秘密の値を暗号化して設定する（下の「秘密の値」の手順に従い `pulumi config set --secret ... --stack <スタック名>` で入れる）
+6. リポジトリの根に戻り（`cd ../..`）、管理画面と Worker 本体をビルドする：まず `pnpm install --frozen-lockfile` で依存を入れ、`pnpm run build` で管理画面（`admin-ui/dist`）を作り、次に Pulumi の更新で本体コードが仮コードで上書きされないようバンドルを作る（テスト環境：`npx wrangler deploy --env staging --dry-run --outdir dist/worker`、本番：`npx wrangler deploy --dry-run --outdir dist/worker`。初回のプレビューのみ `allowPlaceholderWorker: true` でも可）
+7. 差分を見る：リポジトリの根で `just infra-preview cloudflare <スタック名>`（例：`just infra-preview cloudflare staging`）。`D1Database` と `WorkersScript` などの差分が出ることを確かめる
+8. 作る：`just infra-up cloudflare <スタック名>`。出力の `d1DatabaseId` を `wrangler.toml` の対応する `database_id`（テスト環境は `[[env.staging.d1_databases]]`、本番は既定の `[[d1_databases]]`）に手元で入れ、マイグレーションは wrangler で当てる。**`--env` を省くと本番の D1 に当たるので、テスト環境では必ず付ける**
+   - テスト環境：`npx wrangler d1 migrations apply tenkyu-db-staging --env staging --remote`
+   - 本番：`npx wrangler d1 migrations apply tenkyu-db --remote`
+9. 通常のコード配備（`wrangler`）：リポジトリの根で `pnpm run build` を実行したあと、Pulumi で設定した `MAILER`・`MAIL_FROM`・秘密の値などを消さないよう **`--keep-vars`** を付けて配備する（D1 とレート制限は `wrangler.toml` の宣言で保たれる）
+   - テスト環境：`npx wrangler deploy --env staging --keep-vars`
+   - 本番：`npx wrangler deploy --keep-vars`
+   - **`wrangler.toml` に書いた vars は `--keep-vars` でも上書きされる**：テスト環境は `[env.staging.vars]` を置かないので、Pulumi の値がそのまま残る。本番は既定の `[vars]`（`PRINCIPALS_BACKEND = "d1"`・`FIREBASE_ENABLED = "false"`。手元の開発とテストもこの値を読む）が配備のたびに入るので、本番の Pulumi の `principalsBackend`・`firebaseEnabled` は `wrangler.toml` と同じ値にする。本番で `mizucho` に切り替えるときは、`wrangler.toml` の `[vars]` も同じ PR で変える
+   - **`LEDGER`（Service Binding）を使う場合の注意**：`--keep-vars` が残すのは環境変数（vars）と秘密の値だけで、`LEDGER` などの Service Binding は残らない。`ledgerServiceName` を設定している環境では、配備前に `wrangler.toml` の該当環境（本番は `[[services]]`、テスト環境は `[[env.staging.services]]`）へ `binding = "LEDGER"` と `service = "<ledgerServiceName と同じ接続先>"` を宣言しておく（配備後に復旧する方法では、配備から復旧までのあいだ `LEDGER` が失われ `mizucho` の台帳選択が失敗するため）。配備後は Cloudflare の設定の画面（Worker の「Bindings」）で `LEDGER` が `ledgerServiceName` の宛先で残っていることを確かめる
 10. 呼ぶ側のサービス（`engawa`、`bunko` 等）では、出力された `workerScriptName`（既定 `tenkyu`）に対して Service Binding（例：`binding = "AUTH"`, `service = "tenkyu"`）を設定する
 
 D1 には `protect` を付けています。消すときは `index.ts` の `protect` を外してから `pulumi destroy` します。`WorkersScript` は `keepAssets: true` と `keepBindings: ["assets"]` を指定し、Pulumi 更新時も `ASSETS` の配備を保持します。型の検査は `just infra-typecheck` です。
@@ -106,9 +135,10 @@ D1 には `protect` を付けています。消すときは `index.ts` の `prot
 
 ```sh
 cd infra/cloudflare
-pulumi config set --secret emailHashKey "<ランダムな鍵>" --stack dev
-pulumi config set --secret pairwiseKey "<ランダムな鍵>" --stack dev
-pulumi config set --secret resendApiKey "<Resend API キー>" --stack dev
+# <スタック名> はテスト環境なら staging、本番なら production
+pulumi config set --secret emailHashKey "<ランダムな鍵>" --stack <スタック名>
+pulumi config set --secret pairwiseKey "<ランダムな鍵>" --stack <スタック名>
+pulumi config set --secret resendApiKey "<Resend API キー>" --stack <スタック名>
 ```
 
 #### 署名の鍵の版
