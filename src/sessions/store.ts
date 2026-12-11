@@ -1,4 +1,5 @@
 import {
+  type AuthAssurance,
   type AuthMethod,
   CONTRACT_VERSION,
   type LogoutResponse,
@@ -7,6 +8,7 @@ import {
 } from "../contract";
 import { recordEvent } from "../events/record";
 import type { PrincipalLedger, SessionPolicy } from "../principals/types";
+import type { DocumentType } from "../recovery";
 import { generateSessionId, hashSessionId } from "./token";
 
 /** 今の時刻（UNIX エポック秒）を返す関数。テストで差し替える */
@@ -23,6 +25,8 @@ export type CreateSessionInput = {
   sub: string;
   service: string;
   amr: AuthMethod;
+  /** 認証の段階。省略時は低い段階（`'email'`） */
+  assurance?: AuthAssurance;
   /** 認証が成功した時刻（UNIX エポック秒） */
   authTime: number;
   /** 作成からの絶対の有効期限（秒） */
@@ -42,6 +46,7 @@ type SessionRow = {
   sub: string;
   service: string;
   amr: AuthMethod;
+  assurance: AuthAssurance;
   auth_time: number;
   last_active_at: number;
   expires_at: number;
@@ -82,15 +87,17 @@ export class SessionStore {
     const token = generateSessionId();
     const id = await hashSessionId(token);
     const expiresAt = now + input.ttlSeconds;
+    const assurance: AuthAssurance = input.assurance ?? "email";
     await this.db
       .prepare(
-        "INSERT INTO sessions (id, sub, service, amr, auth_time, created_at, last_active_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO sessions (id, sub, service, amr, assurance, auth_time, created_at, last_active_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .bind(
         id,
         input.sub,
         input.service,
         input.amr,
+        assurance,
         input.authTime,
         now,
         now,
@@ -115,7 +122,7 @@ export class SessionStore {
     try {
       row = await this.db
         .prepare(
-          "SELECT id, sub, service, amr, auth_time, last_active_at, expires_at, revoked_at FROM sessions WHERE id = ?",
+          "SELECT id, sub, service, amr, assurance, auth_time, last_active_at, expires_at, revoked_at FROM sessions WHERE id = ?",
         )
         .bind(await hashSessionId(token))
         .first<SessionRow>();
@@ -154,6 +161,7 @@ export class SessionStore {
       ...(profile ? { name: profile.name } : {}),
       service: row.service,
       amr: row.amr,
+      assurance: row.assurance,
       auth_time: row.auth_time,
       expires_at: row.expires_at,
       version: CONTRACT_VERSION,
@@ -195,6 +203,35 @@ export class SessionStore {
     await recordEvent(this.db, {
       type: "session_revoke",
       principalId: row.sub,
+      service: row.service,
+      method: row.amr,
+      result: "success",
+      occurredAt: now,
+    });
+    return true;
+  }
+
+  /**
+   * 対面での本人確認に基づき、有効なセッションの認証段階を `'in_person'` に上げる（#305）。
+   * 失効済みまたは期限切れのセッションは更新せず `false` を返す。
+   */
+  async elevateAssurance(
+    id: string,
+    input: { verifiedBy: string; documentType: DocumentType },
+  ): Promise<boolean> {
+    const now = this.now();
+    const row = await this.db
+      .prepare(
+        "UPDATE sessions SET assurance = 'in_person' WHERE id = ? AND revoked_at IS NULL AND expires_at > ? RETURNING sub, service, amr",
+      )
+      .bind(id, now)
+      .first<{ sub: string; service: string; amr: AuthMethod }>();
+    if (!row) return false;
+    await recordEvent(this.db, {
+      type: "recovery_verify",
+      principalId: row.sub,
+      actorSub: input.verifiedBy,
+      documentType: input.documentType,
       service: row.service,
       method: row.amr,
       result: "success",

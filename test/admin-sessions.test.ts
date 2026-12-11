@@ -90,6 +90,7 @@ describe("GET /admin/api/principals/:id/sessions", () => {
       id: b.id,
       service: "bunko",
       amr: "email_code",
+      assurance: "email",
       auth_time: NOW,
       created_at: NOW + 1,
       last_active_at: NOW + 1,

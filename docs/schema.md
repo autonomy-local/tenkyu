@@ -23,6 +23,7 @@ Tenkyu のデータベース（Cloudflare D1）のスキーマ定義です。
 | `0006` / `0008` | （廃止・削除済み） | 旧認証手段のテーブルを作成し、`0008` で削除（#272） |
 | `0007_principal_profiles.sql` | `principal_profiles` | 利用者が設定する主体の表示名（`name`） |
 | `0009_recovery_codes.sql` | `recovery_codes`、`auth_events` | 対面確認による回復のコードと、確認担当者・書類種類の監査記録 |
+| `0011_session_assurance.sql` | `sessions` | セッションごとの認証の段階（`assurance`）を追加（#305） |
 
 ---
 
@@ -64,6 +65,7 @@ Tenkyu のデータベース（Cloudflare D1）のスキーマ定義です。
 | `sub` | `TEXT` | 否 | なし | 主体の ID。OIDC の `sub` クレームに対応 |
 | `service` | `TEXT` | 否 | なし | 接続先サービス識別子（例: `'engawa'`, `'bunko'`。OIDC の `aud` / `client_id` に対応） |
 | `amr` | `TEXT` | 否 | なし | 認証手段。OIDC の `amr`（Authentication Methods References）に対応（例: `'email_code'`, `'firebase'`） |
+| `assurance` | `TEXT` | 否 | `'email'` | 認証の段階。メールの6桁のコード等の低い段階は `'email'`、担当者が対面で本人を確かめた端末の高い段階は `'in_person'` |
 | `auth_time` | `INTEGER` | 否 | なし | 本人確認（認証）が成功した時刻（UNIX エポック秒。OIDC の `auth_time` クレームに対応） |
 | `created_at` | `INTEGER` | 否 | なし | セッション作成時刻（UNIX エポック秒） |
 | `last_active_at` | `INTEGER` | 否 | なし | 最終操作時刻（UNIX エポック秒。無操作による自動ログアウト判定に使用） |

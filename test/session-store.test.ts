@@ -31,6 +31,7 @@ describe("SessionStore", () => {
       sub: "p-1",
       service: "engawa",
       amr: "email_code",
+      assurance: "email",
       auth_time: 1_700_000_000,
       expires_at: now + 3600,
       version: CONTRACT_VERSION,
