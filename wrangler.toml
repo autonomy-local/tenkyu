@@ -61,7 +61,7 @@ migrations_dir = "migrations"
 # [env.staging.vars] は置かない。staging の vars（PRINCIPALS_BACKEND・FIREBASE_ENABLED など）は Pulumi の staging スタックを正とする。
 # ここに書くと `wrangler deploy --env staging --keep-vars` が同名の値を上書きし、Pulumi で入れた値（例：mizucho）が消える
 # なお、ledgerServiceName で LEDGER（Service Binding）を設定している場合は `--keep-vars` では残らないため、
-# [[env.staging.services]] を足すか、配備後に `pulumi up --refresh --stack staging` で結び付け直す（docs/deploy.md 手順 9）
+# 配備前に [[env.staging.services]] へ binding = "LEDGER" と同じ接続先（service）を宣言しておく（docs/deploy.md 手順 9）
 
 # レート制限のカウンターを本番（1001）と共有しないよう、namespace を分ける。Pulumi の loginRateLimitNamespaceId と合わせる
 [[env.staging.ratelimits]]
