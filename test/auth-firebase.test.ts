@@ -411,14 +411,12 @@ describe("POST /auth/firebase", () => {
       method: "POST",
       form: { ...loginHidden, email: "poc@example.org" },
     });
-    expect(loginRes.status).toBe(303);
+    expect(loginRes.status).toBe(200);
 
     const code = currentMail.last()?.text.match(/\d{6}/)?.[0];
     expect(code).toBeTruthy();
 
-    const codePage = await requestWithCookies("/auth/code");
-    expect(codePage.status).toBe(200);
-    const codeHidden = hiddenFields(await codePage.text());
+    const codeHidden = hiddenFields(await loginRes.text());
 
     const codeRes = await requestWithCookies("/auth/code", {
       method: "POST",

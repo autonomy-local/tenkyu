@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, it } from "vitest";
 import { MemoryMailSender } from "../src/mail/memory";
+import { PENDING_LOGIN_FIELD_NAME } from "../src/pending-logins";
 import { auth } from "../src/routes/auth";
 import { CSRF_COOKIE_NAME, CSRF_FIELD_NAME } from "../src/ui/csrf";
 import { hashCode } from "../src/verifiers/email-code/code";
@@ -59,14 +60,24 @@ const postLogin = (
 
 beforeEach(async () => {
   mail = new MemoryMailSender();
+  await env.DB.prepare("DELETE FROM pending_logins").run();
   await env.DB.prepare("DELETE FROM email_codes").run();
 });
 
 describe("POST /auth/login", () => {
-  it("メールアドレスを POST すると、テスト用のメールの中身にコードが届き、/auth/code に転送される", async () => {
+  it("利用者が POST /auth/login でコードを求めたとき、システムは応答に Set-Cookie を付けず、本文で途中の状態の ID を返す", async () => {
     const response = await postLogin(EMAIL);
-    expect(response.status).toBe(303);
-    expect(response.headers.get("Location")).toBe("/auth/code");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toMatch(/^text\/html/);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.getSetCookie()).toEqual([]);
+
+    const body = await response.text();
+    expect(body).toContain('<form method="post" action="/auth/code"');
+    const pendingId = body.match(
+      new RegExp(`name="${PENDING_LOGIN_FIELD_NAME}" value="([^"]+)"`),
+    )?.[1];
+    expect(pendingId).toBeTruthy();
 
     expect(mail.sent).toHaveLength(1);
     expect(mail.last()?.to).toBe(EMAIL);
@@ -79,7 +90,7 @@ describe("POST /auth/login", () => {
     expect(row?.code_hash).toBe(await hashCode(code ?? "", HASH_KEY));
   });
 
-  it("転送のあとの応答は、メールアドレスとコードを含まない", async () => {
+  it("応答の本文とヘッダーは、メールアドレスとコードを含まない", async () => {
     const response = await postLogin(EMAIL);
     const code = mail.last()?.text.match(/\d{6}/)?.[0] ?? "";
     const location = response.headers.get("Location") ?? "";
@@ -91,7 +102,7 @@ describe("POST /auth/login", () => {
   });
 
   it("頻度の制限を超えたとき、その旨の画面を 429 で返し、メールを送らない", async () => {
-    expect((await postLogin(EMAIL)).status).toBe(303);
+    expect((await postLogin(EMAIL)).status).toBe(200);
     const response = await postLogin(EMAIL);
     expect(response.status).toBe(429);
     expect(response.headers.get("Content-Type")).toMatch(/^text\/html/);
@@ -141,7 +152,7 @@ describe("POST /auth/login", () => {
       const res = await postLogin(`user${i}@example.org`, TOKEN, {
         "CF-Connecting-IP": ip,
       });
-      expect(res.status).toBe(303);
+      expect(res.status).toBe(200);
     }
     expect(mail.sent).toHaveLength(10);
 
@@ -163,7 +174,7 @@ describe("POST /auth/login", () => {
     const otherIp = await postLogin("other@example.org", TOKEN, {
       "CF-Connecting-IP": "203.0.113.11",
     });
-    expect(otherIp.status).toBe(303);
+    expect(otherIp.status).toBe(200);
     expect(mail.sent).toHaveLength(11);
   });
 });

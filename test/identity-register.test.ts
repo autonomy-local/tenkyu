@@ -6,7 +6,6 @@ import { disable, findPrincipalId, link } from "../src/identities/index";
 import { MemoryMailSender } from "../src/mail/memory";
 import { auth } from "../src/routes/auth";
 import { SESSION_COOKIE_NAME } from "../src/sessions/cookie";
-import { PENDING_LOGIN_COOKIE_NAME } from "../src/ui/pending-login";
 import { hashDestination } from "../src/verifiers/email-code/issue";
 import { EMAIL_CODE_PROVIDER } from "../src/verifiers/email-code/principal";
 import { FakePrincipalLedger } from "./fakes/principals";
@@ -312,25 +311,9 @@ describe("POST /identities/register (Service Binding)", () => {
       },
       { ...env, EMAIL_HASH_KEY: FIXTURE_HASH_KEY },
     );
-    expect(postLoginRes.status).toBe(303);
-    expect(postLoginRes.headers.get("Location")).toBe("/auth/code");
-    const pendingCookie =
-      readCookie(postLoginRes, PENDING_LOGIN_COOKIE_NAME) ?? "";
-
-    const codePageRes = await app.request(
-      `${ORIGIN}/auth/code`,
-      {
-        headers: {
-          [SERVICE_HEADER]: SERVICE,
-          Cookie: `${PENDING_LOGIN_COOKIE_NAME}=${pendingCookie}`,
-        },
-      },
-      { ...env, EMAIL_HASH_KEY: FIXTURE_HASH_KEY },
-    );
-    expect(codePageRes.status).toBe(200);
-    const codeHtml = await codePageRes.text();
+    expect(postLoginRes.status).toBe(200);
+    const codeHtml = await postLoginRes.text();
     const codeHidden = hiddenFields(codeHtml);
-    const codeCsrf = readCookie(codePageRes, "__Host-tenkyu_csrf") ?? "";
     const sentCode = mail.last()?.text.match(/\b(\d{6})\b/)?.[1];
     if (!sentCode) throw new Error("確認コードが送信されていない");
 
@@ -341,7 +324,7 @@ describe("POST /identities/register (Service Binding)", () => {
         headers: {
           [SERVICE_HEADER]: SERVICE,
           "Content-Type": "application/x-www-form-urlencoded",
-          Cookie: `__Host-tenkyu_csrf=${codeCsrf}; ${PENDING_LOGIN_COOKIE_NAME}=${pendingCookie}`,
+          Cookie: `__Host-tenkyu_csrf=${loginCookie}`,
         },
         body: new URLSearchParams({
           ...codeHidden,

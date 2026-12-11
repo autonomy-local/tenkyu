@@ -107,8 +107,8 @@ const loginWithEmailCode = async (
 ): Promise<string> => {
   const loginPath = `/auth/login?return_to=${encodeURIComponent(returnTo)}`;
   const loginRes = await browser.submit(loginPath, "/auth/login", { email });
-  expect(loginRes.status).toBe(303);
-  expect(loginRes.headers.get("Location")).toBe("/auth/code");
+  expect(loginRes.status).toBe(200);
+  const codeHidden = hiddenFields(await loginRes.text());
 
   const destinationHash = await hashDestination(email, EMAIL_HASH_KEY);
   const codeHash = await hashCode(TEST_CODE, EMAIL_HASH_KEY);
@@ -118,8 +118,9 @@ const loginWithEmailCode = async (
     .bind(codeHash, destinationHash)
     .run();
 
-  const codeRes = await browser.submit("/auth/code", "/auth/code", {
-    code: TEST_CODE,
+  const codeRes = await browser.request("/auth/code", {
+    method: "POST",
+    form: { ...codeHidden, code: TEST_CODE },
   });
   expect(codeRes.status).toBe(303);
   expect(codeRes.headers.get("Location")).toBe(returnTo);
@@ -132,6 +133,7 @@ const loginWithEmailCode = async (
 beforeEach(async () => {
   await env.DB.prepare("DELETE FROM auth_events").run();
   await env.DB.prepare("DELETE FROM sessions").run();
+  await env.DB.prepare("DELETE FROM pending_logins").run();
   await env.DB.prepare("DELETE FROM email_codes").run();
   await env.DB.prepare("DELETE FROM identities").run();
   await env.DB.prepare("DELETE FROM local_session_policies").run();

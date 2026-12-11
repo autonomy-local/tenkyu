@@ -31,7 +31,7 @@ Tenkyu が使っている暗号（公開鍵暗号・共通鍵暗号・ハッシ�
 | 確認コードの生成 | `src/verifiers/email-code/code.ts` | CSPRNG（偏りのない 6 桁の数字、棄却サンプリング） | Web Crypto API（`crypto.getRandomValues`） | Tenkyu | 変えられる | なし（乱数） | いいえ（短時間のワンタイムコード） | そのまま維持 |
 | 確認コードの保存用ハッシュ | `src/verifiers/email-code/code.ts`<br>`src/verifiers/email-code/issue.ts`<br>`src/verifiers/email-code/verify.ts` | HMAC-SHA-256（`EMAIL_HASH_KEY`、16進文字列） | Web Crypto API（`crypto.subtle`） | Tenkyu | 変えられる | ほぼ受けない（鍵付きハッシュ 256 ビット） | いいえ（短時間のワンタイムコード） | そのまま維持 |
 | メールアドレスのハッシュ | `src/verifiers/email-code/code.ts`<br>`src/verifiers/email-code/issue.ts`<br>`src/verifiers/email-code/principal.ts`<br>`src/verifiers/email-code/verify.ts`<br>`src/admin/principals.ts`<br>`src/identities/register.ts` | HMAC-SHA-256（`EMAIL_HASH_KEY`、正規化済みメールアドレスの鍵付きハッシュ） | Web Crypto API（`crypto.subtle`） | Tenkyu | 変えられる | ほぼ受けない（鍵付きハッシュ 256 ビット） | はい（D1 の `identities` 等に保持する識別子。鍵を漏らさない） | そのまま維持 |
-| ログイン途中情報のクッキー暗号化 | `src/ui/pending-login.ts` | HKDF-SHA-256（`EMAIL_HASH_KEY` から導出）＋ AES-256-GCM（IV 12 バイト） | Web Crypto API（`crypto.subtle` / `crypto.getRandomValues`） | Tenkyu | 変えられる | ほぼ受けない（AES-256 は実効 128 ビット相当で十分） | いいえ（コード有効期限内の途中情報のみ） | そのまま維持 |
+| ログイン途中情報の ID 生成 | `src/pending-logins/index.ts` | CSPRNG（乱数 32 バイト / 256 ビット、base64url） | Web Crypto API（`crypto.getRandomValues`） | Tenkyu | 変えられる | なし（乱数） | いいえ（コード有効期限内の途中情報のみ） | そのまま維持 |
 | CSRF トークン | `src/ui/csrf.ts` | CSPRNG（乱数 32 バイト / 256 ビット、base64url） | Web Crypto API（`crypto.getRandomValues`） | Tenkyu | 変えられる | なし（乱数） | いいえ（フォーム送信時のみ） | そのまま維持 |
 
 ## Cloudflare に依存する残る危険と移行予定

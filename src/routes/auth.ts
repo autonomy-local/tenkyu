@@ -1,10 +1,17 @@
 import { Hono } from "hono";
+import { getCookie } from "hono/cookie";
 import { SERVICE_HEADER } from "../contract";
 import { CSP_HEADER, getAuthCsp } from "../csp";
 import { recordEvent } from "../events/record";
 import { findPrincipalId } from "../identities";
 import { type MailEnv, selectMailSender } from "../mail";
 import type { MailSender } from "../mail/types";
+import {
+  consumePendingLogin,
+  createPendingLogin,
+  PENDING_LOGIN_FIELD_NAME,
+  readPendingLogin,
+} from "../pending-logins";
 import { type PrincipalsEnv, selectPrincipalLedger } from "../principals";
 import type { PrincipalLedger } from "../principals/types";
 import { useRecoveryCode } from "../recovery";
@@ -15,20 +22,19 @@ import {
 } from "../sessions/cookie";
 import { SessionStore } from "../sessions/store";
 import { CodePage } from "../ui/code";
-import { csrfProtection, issueCsrfToken } from "../ui/csrf";
+import { CSRF_COOKIE_NAME, csrfProtection, issueCsrfToken } from "../ui/csrf";
 import { renderPage } from "../ui/layout";
 import { LoginPage, RETURN_TO_FIELD_NAME } from "../ui/login";
 import { LoggedOutPage, LogoutPage } from "../ui/logout";
-import {
-  clearPendingLoginCookie,
-  readPendingLoginCookie,
-  setPendingLoginCookie,
-} from "../ui/pending-login";
 import { RecoverPage, RecoverSuccessPage } from "../ui/recover";
 import { sanitizeReturnTo } from "../ui/return-to";
 import { CODE_DIGITS } from "../verifiers/email-code/code";
-import { CODE_TTL_SECONDS, issueCode } from "../verifiers/email-code/issue";
-import { verifyAndResolvePrincipal } from "../verifiers/email-code/principal";
+import {
+  CODE_TTL_SECONDS,
+  hashDestination,
+  issueCode,
+} from "../verifiers/email-code/issue";
+import { verifyAndResolvePrincipalByHash } from "../verifiers/email-code/principal";
 import { FirebaseKeys } from "../verifiers/firebase/keys";
 import {
   type FirebaseVerifyOptions,
@@ -173,12 +179,18 @@ auth.post("/login", csrfProtection(), async (c) => {
           503,
         );
   }
-  // どの宛先のコードかと戻り先を、暗号化したクッキーで /auth/code に引き継ぐ（URL には入れない）
-  await setPendingLoginCookie(c, { email, returnTo }, hashKey, {
+  // どの宛先のコードかと戻り先はサーバー側（pending_logins）に置き、その ID だけを本文で返す
+  const pending = await createPendingLogin(c.env.DB, {
+    destinationHash: await hashDestination(email, hashKey),
+    returnTo,
     now: nowSeconds(),
     ttlSeconds: CODE_TTL_SECONDS,
   });
-  return c.redirect("/auth/code", 303);
+  const csrfToken = getCookie(c, CSRF_COOKIE_NAME) ?? "";
+  c.header("Cache-Control", "no-store");
+  return c.html(
+    await renderPage(CodePage({ csrfToken, pendingLoginId: pending.id })),
+  );
 });
 
 // 確認コードの入力の画面
@@ -213,37 +225,56 @@ auth.post("/code", csrfProtection(), async (c) => {
 
   const hashKey = requireHashKey(c.env.EMAIL_HASH_KEY);
   const now = nowSeconds();
+  const form = await c.req.parseBody();
+  const pendingLoginId =
+    typeof form[PENDING_LOGIN_FIELD_NAME] === "string"
+      ? form[PENDING_LOGIN_FIELD_NAME].trim()
+      : "";
 
   // 断ったときは、コードの入力の画面を文言つきで返し直す（トークンも作り直す）。
-  // 続けられない理由なら、途中の情報のクッキーも消す
+  // 続けられない理由なら、途中の状態も使用済みにして進めないようにする
   const retry = async (
     error: string,
     status: 400 | 403 | 503,
     options: { clearPending?: boolean } = {},
   ) => {
-    if (options.clearPending) clearPendingLoginCookie(c);
+    if (options.clearPending && pendingLoginId !== "") {
+      await consumePendingLogin(c.env.DB, pendingLoginId, now);
+    }
     const csrfToken = issueCsrfToken(c);
     c.header("Cache-Control", "no-store");
-    return c.html(await renderPage(CodePage({ csrfToken, error })), status);
+    return c.html(
+      await renderPage(
+        CodePage({
+          csrfToken,
+          error,
+          pendingLoginId: options.clearPending ? undefined : pendingLoginId,
+        }),
+      ),
+      status,
+    );
   };
 
-  const pending = await readPendingLoginCookie(c, hashKey, now);
+  const pending = await readPendingLogin(c.env.DB, pendingLoginId, now);
   if (!pending) {
     return retry(CODE_RETRY_MESSAGES.no_pending, 400, { clearPending: true });
   }
 
-  const form = await c.req.parseBody();
   const code = typeof form.code === "string" ? form.code.trim() : "";
   if (!CODE_PATTERN.test(code)) return retry(CODE_RETRY_MESSAGES.format, 400);
 
   const ledger = c.get("ledger") ?? selectPrincipalLedger(c.env);
-  const result = await verifyAndResolvePrincipal(pending.email, code, {
-    db: c.env.DB,
-    hashKey,
-    ledger,
-    service,
-    now: () => now,
-  });
+  const result = await verifyAndResolvePrincipalByHash(
+    pending.destinationHash,
+    code,
+    {
+      db: c.env.DB,
+      hashKey,
+      ledger,
+      service,
+      now: () => now,
+    },
+  );
   if (!result.ok) {
     switch (result.reason) {
       case "mismatch":
@@ -267,7 +298,13 @@ auth.post("/code", csrfProtection(), async (c) => {
     }
   }
 
-  // コードはもう使用済みなので、ここで失敗したら途中の情報を消し、入れ直しに向ける
+  // 途中の状態は一度きり。ここで使用済みにする（同時に同じ ID で来ても1回だけ通す）
+  const consumed = await consumePendingLogin(c.env.DB, pending.id, now);
+  if (!consumed) {
+    return retry(CODE_RETRY_MESSAGES.no_pending, 400, { clearPending: true });
+  }
+
+  // コードはもう使用済みなので、ここで失敗したら入れ直しに向ける
   let session: Awaited<ReturnType<SessionStore["create"]>>;
   try {
     session = await new SessionStore(c.env.DB, {
@@ -284,14 +321,13 @@ auth.post("/code", csrfProtection(), async (c) => {
     return retry(CODE_RETRY_MESSAGES.unavailable, 503, { clearPending: true });
   }
 
-  clearPendingLoginCookie(c);
   c.header(
     "Set-Cookie",
     buildSessionCookie(session.token, { maxAgeSeconds: SESSION_TTL_SECONDS }),
     { append: true },
   );
   c.header("Cache-Control", "no-store");
-  // 戻り先は、クッキーから開いた値でも、送る前にもう一度検証する
+  // 戻り先は、D1 から読んだ値でも、送る前にもう一度検証する
   return c.redirect(sanitizeReturnTo(pending.returnTo), 303);
 });
 

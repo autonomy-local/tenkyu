@@ -3,17 +3,19 @@ import { Hono } from "hono";
 import { beforeEach, describe, expect, it } from "vitest";
 import { SERVICE_HEADER } from "../src/contract";
 import { MemoryMailSender } from "../src/mail/memory";
+import {
+  createPendingLogin,
+  generatePendingLoginId,
+  MAX_RETURN_TO_LENGTH,
+  PENDING_LOGIN_FIELD_NAME,
+  readPendingLogin,
+} from "../src/pending-logins";
 import type { PrincipalLedger } from "../src/principals/types";
 import { auth, SESSION_TTL_SECONDS } from "../src/routes/auth";
 import { SESSION_COOKIE_NAME } from "../src/sessions/cookie";
 import { SessionStore } from "../src/sessions/store";
-import { CSRF_COOKIE_NAME } from "../src/ui/csrf";
-import {
-  MAX_RETURN_TO_LENGTH,
-  openPendingLogin,
-  PENDING_LOGIN_COOKIE_NAME,
-  sealPendingLogin,
-} from "../src/ui/pending-login";
+import { CSRF_COOKIE_NAME, CSRF_FIELD_NAME } from "../src/ui/csrf";
+import { hashDestination } from "../src/verifiers/email-code/issue";
 import { MAX_ATTEMPTS } from "../src/verifiers/email-code/verify";
 import { FakePrincipalLedger } from "./fakes/principals";
 
@@ -45,6 +47,7 @@ const buildApp = () => {
  */
 class Browser {
   readonly cookies = new Map<string, string>();
+  pendingLoginId: string | undefined;
 
   async request(
     path: string,
@@ -122,15 +125,31 @@ const startLogin = async (browser: Browser, loginPath = "/auth/login") => {
   const response = await browser.submit(loginPath, "/auth/login", {
     email: EMAIL,
   });
-  expect(response.status).toBe(303);
-  expect(response.headers.get("Location")).toBe("/auth/code");
+  expect(response.status).toBe(200);
+  const hidden = hiddenFields(await response.text());
+  expect(hidden[PENDING_LOGIN_FIELD_NAME]).toBeTruthy();
+  browser.pendingLoginId = hidden[PENDING_LOGIN_FIELD_NAME];
 };
 
 const submitCode = (
   browser: Browser,
   code: string,
-  options: { withService?: boolean } = {},
-) => browser.submit("/auth/code", "/auth/code", { code }, options);
+  options: { withService?: boolean; db?: D1Database } = {},
+) =>
+  browser.request(
+    "/auth/code",
+    {
+      method: "POST",
+      form: {
+        [CSRF_FIELD_NAME]: browser.cookies.get(CSRF_COOKIE_NAME) ?? "",
+        ...(browser.pendingLoginId
+          ? { [PENDING_LOGIN_FIELD_NAME]: browser.pendingLoginId }
+          : {}),
+        code,
+      },
+    },
+    options,
+  );
 
 /** 違うコード（届いたコードの1けた目を変える） */
 const wrongCode = (code: string) =>
@@ -146,12 +165,18 @@ const countRows = async (table: string) =>
 beforeEach(async () => {
   mail = new MemoryMailSender();
   ledger = new FakePrincipalLedger();
-  for (const table of ["email_codes", "identities", "sessions", "auth_events"])
+  for (const table of [
+    "pending_logins",
+    "email_codes",
+    "identities",
+    "sessions",
+    "auth_events",
+  ])
     await env.DB.prepare(`DELETE FROM ${table}`).run();
 });
 
 describe("POST /auth/code：メールアドレスの入力からセッションのクッキーまで", () => {
-  it("JavaScript を使わない HTTP の要求だけで、メールアドレスの入力→コードの入力→セッションのクッキーが付く、まで進む", async () => {
+  it("POST /auth/code の本文に途中の状態の ID とコードが入っているとき、システムは同じ宛先のコードを確かめる", async () => {
     const browser = new Browser();
     await startLogin(browser, "/auth/login?return_to=%2Fmypage%3Ftab%3D1");
 
@@ -176,8 +201,13 @@ describe("POST /auth/code：メールアドレスの入力からセッション�
     expect(verified.valid).toBe(true);
     if (verified.valid) expect(verified.amr).toBe("email_code");
 
-    // 途中の情報のクッキーは消える
-    expect(browser.cookies.has(PENDING_LOGIN_COOKIE_NAME)).toBe(false);
+    // 途中の状態は使用済みになる
+    const pending = await readPendingLogin(
+      env.DB,
+      browser.pendingLoginId ?? "",
+      Math.floor(Date.now() / 1000),
+    );
+    expect(pending).toBeNull();
   });
 
   it("初めてのメールアドレスでは主体を作り、2回目は同じ主体でセッションを作る", async () => {
@@ -244,12 +274,15 @@ describe("POST /auth/code：戻り先", () => {
       email: EMAIL,
       return_to: "https://evil.example/steal",
     });
-    expect(response.status).toBe(303);
+    expect(response.status).toBe(200);
+    browser.pendingLoginId = hiddenFields(await response.text())[
+      PENDING_LOGIN_FIELD_NAME
+    ];
     const done = await submitCode(browser, codeFromMail());
     expect(done.headers.get("Location")).toBe("/");
   });
 
-  it("長すぎる戻り先は / に置き換え、途中の情報のクッキーをブラウザの上限に収める", async () => {
+  it("長すぎる戻り先は / に置き換える", async () => {
     const browser = new Browser();
     const longPath = `/${"a".repeat(4000)}`;
     const response = await browser.submit(
@@ -257,13 +290,10 @@ describe("POST /auth/code：戻り先", () => {
       "/auth/login",
       { email: `${"a".repeat(64)}@${"b".repeat(180)}.example` },
     );
-    expect(response.status).toBe(303);
-    const setCookie =
-      response.headers
-        .getSetCookie()
-        .find((value) => value.startsWith(`${PENDING_LOGIN_COOKIE_NAME}=`)) ??
-      "";
-    expect(new TextEncoder().encode(setCookie).byteLength).toBeLessThan(4096);
+    expect(response.status).toBe(200);
+    browser.pendingLoginId = hiddenFields(await response.text())[
+      PENDING_LOGIN_FIELD_NAME
+    ];
     const done = await submitCode(browser, codeFromMail());
     expect(done.headers.get("Location")).toBe("/");
   });
@@ -319,18 +349,18 @@ describe("POST /auth/code：コードが違うとき", () => {
     expect(await countRows("sessions")).toBe(0);
   });
 
-  it("使ったコードをもう一度送ると、入れ直しを案内する", async () => {
+  it("使ったコードをもう一度送ると、ログインをやり直すよう返す", async () => {
     const browser = new Browser();
     await startLogin(browser);
     const code = codeFromMail();
-    const pending = browser.cookies.get(PENDING_LOGIN_COOKIE_NAME) ?? "";
     expect((await submitCode(browser, code)).status).toBe(303);
 
-    // 消えた途中の情報のクッキーを戻して、同じコードを送り直す
-    browser.cookies.set(PENDING_LOGIN_COOKIE_NAME, pending);
+    // 使い終わった途中の状態の ID で同じコードを送り直しても、コードを確かめずにやり直すよう返す
     const response = await submitCode(browser, code);
     expect(response.status).toBe(400);
-    expect(await response.text()).toContain("このコードは使えなくなりました");
+    expect(await response.text()).toContain(
+      "ログインの途中の情報が見つかりません",
+    );
     expect(await countRows("sessions")).toBe(1);
   });
 
@@ -352,29 +382,75 @@ describe("POST /auth/code：コードが違うとき", () => {
 });
 
 describe("POST /auth/code：断るとき", () => {
-  it("途中の情報のクッキーがないと、メールアドレスの入れ直しを案内する", async () => {
+  it("途中の状態の ID が URL のクエリにだけある場合は、システムはそれを使わない", async () => {
     const browser = new Browser();
     await startLogin(browser);
-    browser.cookies.delete(PENDING_LOGIN_COOKIE_NAME);
-    const response = await submitCode(browser, codeFromMail());
-    expect(response.status).toBe(400);
-    const body = await response.text();
-    expect(body).toContain("ログインの途中の情報が見つかりません");
-    expect(body).toContain('href="/auth/login"');
-    expect(await countRows("sessions")).toBe(0);
-  });
-
-  it("途中の情報のクッキーを書き換えると、開けずに断る", async () => {
-    const browser = new Browser();
-    await startLogin(browser);
-    const value = browser.cookies.get(PENDING_LOGIN_COOKIE_NAME) ?? "";
-    const flipped = `${value.slice(0, -2)}${value.at(-2) === "A" ? "B" : "A"}${value.at(-1)}`;
-    browser.cookies.set(PENDING_LOGIN_COOKIE_NAME, flipped);
-    const response = await submitCode(browser, codeFromMail());
+    const pendingId = browser.pendingLoginId ?? "";
+    const code = codeFromMail();
+    const csrf = browser.cookies.get(CSRF_COOKIE_NAME) ?? "";
+    const response = await browser.request(
+      `/auth/code?${PENDING_LOGIN_FIELD_NAME}=${encodeURIComponent(pendingId)}`,
+      {
+        method: "POST",
+        form: { [CSRF_FIELD_NAME]: csrf, code },
+      },
+    );
     expect(response.status).toBe(400);
     expect(await response.text()).toContain(
       "ログインの途中の情報が見つかりません",
     );
+    expect(await countRows("sessions")).toBe(0);
+    const row = await env.DB.prepare(
+      "SELECT attempt_count, consumed_at FROM email_codes",
+    ).first<{ attempt_count: number; consumed_at: number | null }>();
+    expect(row).toEqual({ attempt_count: 0, consumed_at: null });
+  });
+
+  it("途中の状態がない・期限を過ぎた・使い終わった場合は、システムはコードを確かめず、ログインをやり直すよう返す", async () => {
+    const browser = new Browser();
+    await startLogin(browser);
+    const code = codeFromMail();
+    const pendingId = browser.pendingLoginId ?? "";
+
+    // 1. ない ID
+    browser.pendingLoginId = "non-existent-id";
+    const missingRes = await submitCode(browser, code);
+    expect(missingRes.status).toBe(400);
+    const missingBody = await missingRes.text();
+    expect(missingBody).toContain("ログインの途中の情報が見つかりません");
+    expect(missingBody).toContain('href="/auth/login"');
+
+    // 2. 期限切れ
+    await env.DB.prepare(
+      "UPDATE pending_logins SET expires_at = 1 WHERE id = ?",
+    )
+      .bind(pendingId)
+      .run();
+    browser.pendingLoginId = pendingId;
+    const expiredRes = await submitCode(browser, code);
+    expect(expiredRes.status).toBe(400);
+    expect(await expiredRes.text()).toContain(
+      "ログインの途中の情報が見つかりません",
+    );
+
+    // 3. 使い終わった
+    await env.DB.prepare(
+      "UPDATE pending_logins SET expires_at = ?, consumed_at = 100 WHERE id = ?",
+    )
+      .bind(Math.floor(Date.now() / 1000) + 600, pendingId)
+      .run();
+    const consumedRes = await submitCode(browser, code);
+    expect(consumedRes.status).toBe(400);
+    expect(await consumedRes.text()).toContain(
+      "ログインの途中の情報が見つかりません",
+    );
+
+    // いずれの場合もコードを確かめていない（attempt_count = 0, consumed_at = null）
+    expect(await countRows("sessions")).toBe(0);
+    const row = await env.DB.prepare(
+      "SELECT attempt_count, consumed_at FROM email_codes",
+    ).first<{ attempt_count: number; consumed_at: number | null }>();
+    expect(row).toEqual({ attempt_count: 0, consumed_at: null });
   });
 
   it("CSRF のトークンがないと 403 で、セッションを作らない", async () => {
@@ -415,10 +491,17 @@ describe("POST /auth/code：断るとき", () => {
     await startLogin(browser);
     const response = await submitCode(browser, codeFromMail());
     expect(response.status).toBe(503);
-    expect(await response.text()).toContain("新しいコードを受け取ってください");
-    expect(await countRows("sessions")).toBe(0);
-    // コードは使用済みなので、途中の情報も消して入れ直しに向ける
-    expect(browser.cookies.has(PENDING_LOGIN_COOKIE_NAME)).toBe(false);
+    // コードは使用済みなので、途中の状態も使用済みにして入れ直しに向ける
+    const body = await response.text();
+    expect(body).toContain("新しいコードを受け取ってください");
+    expect(hiddenFields(body)[PENDING_LOGIN_FIELD_NAME]).toBeUndefined();
+    expect(
+      await readPendingLogin(
+        env.DB,
+        browser.pendingLoginId ?? "",
+        Math.floor(Date.now() / 1000),
+      ),
+    ).toBeNull();
   });
 });
 
@@ -467,49 +550,54 @@ describe("POST /auth/code：セッションを作れないとき", () => {
     async (_, fails) => {
       const browser = new Browser();
       await startLogin(browser);
-      const hidden = await browser.open("/auth/code");
-      const response = await browser.request(
-        "/auth/code",
-        { method: "POST", form: { ...hidden, code: codeFromMail() } },
-        { db: failingDb(fails) },
-      );
+      const response = await submitCode(browser, codeFromMail(), {
+        db: failingDb(fails),
+      });
       expect(response.status).toBe(503);
-      expect(await response.text()).toContain(
-        "新しいコードを受け取ってください",
-      );
-      expect(browser.cookies.has(PENDING_LOGIN_COOKIE_NAME)).toBe(false);
+      const body = await response.text();
+      expect(body).toContain("新しいコードを受け取ってください");
+      expect(hiddenFields(body)[PENDING_LOGIN_FIELD_NAME]).toBeUndefined();
       expect(browser.cookies.has(SESSION_COOKIE_NAME)).toBe(false);
     },
   );
 });
 
-describe("途中の情報のクッキー", () => {
-  it("メールアドレスを平文で持たず、属性で守る", async () => {
+describe("途中の状態（pending_logins）", () => {
+  it("途中の状態の ID に、メールアドレスが入っていない", async () => {
     const browser = new Browser();
-    const response = await browser.submit("/auth/login", "/auth/login", {
-      email: EMAIL,
-    });
-    const setCookie =
-      response.headers
-        .getSetCookie()
-        .find((value) => value.startsWith(`${PENDING_LOGIN_COOKIE_NAME}=`)) ??
-      "";
-    expect(setCookie).not.toContain(EMAIL);
-    expect(setCookie).not.toContain(encodeURIComponent(EMAIL));
-    expect(setCookie).toContain("HttpOnly");
-    expect(setCookie).toContain("Secure");
-    expect(setCookie).toContain("SameSite=Lax");
-    expect(setCookie).toContain("Path=/");
-    expect(setCookie).toContain("Max-Age=600");
-    expect(setCookie).not.toContain("Domain=");
+    await startLogin(browser);
+    const id = browser.pendingLoginId ?? "";
+    expect(id).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(id).not.toContain(EMAIL);
+    expect(id).not.toContain("someone");
+    expect(id).not.toContain("example.org");
+    expect(generatePendingLoginId()).not.toBe(id);
   });
 
-  it("期限を過ぎた値と、別の鍵で作った値は開けない", async () => {
-    const pending = { email: EMAIL, returnTo: "/" };
-    const value = await sealPendingLogin(pending, HASH_KEY, 1_000);
-    expect(await openPendingLogin(value, HASH_KEY, 999)).toEqual(pending);
-    expect(await openPendingLogin(value, HASH_KEY, 1_000)).toBeNull();
-    expect(await openPendingLogin(value, "another-key", 999)).toBeNull();
-    expect(await openPendingLogin("not-a-value", HASH_KEY, 999)).toBeNull();
+  it("期限を過ぎた行と、使用済みの行は読めない", async () => {
+    const destinationHash = await hashDestination(EMAIL, HASH_KEY);
+    const { id } = await createPendingLogin(env.DB, {
+      destinationHash,
+      returnTo: "/",
+      now: 1_000,
+      ttlSeconds: 600,
+    });
+    expect(await readPendingLogin(env.DB, id, 1_599)).toEqual({
+      id,
+      destinationHash,
+      returnTo: "/",
+      expiresAt: 1_600,
+    });
+    expect(await readPendingLogin(env.DB, id, 1_600)).toBeNull();
+
+    // 期限内に別の行を作って使用済みにする
+    const second = await createPendingLogin(env.DB, {
+      destinationHash,
+      returnTo: "/mypage",
+      now: 1_000,
+      ttlSeconds: 600,
+    });
+    const row = await readPendingLogin(env.DB, second.id, 1_100);
+    expect(row?.returnTo).toBe("/mypage");
   });
 });

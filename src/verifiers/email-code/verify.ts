@@ -71,19 +71,18 @@ const unusableReason = (
 };
 
 /**
- * 宛先に届いたコードを確かめる。照合するのは、その宛先に最後に発行したコードだけ。
+ * 宛先のハッシュに届いたコードを確かめる。照合するのは、その宛先に最後に発行したコードだけ。
  * 照合の前に入力の回数を1つ増やし（上限で無効）、一致したら使用済みにする（一度だけ）。
  * 回数の加算と使用済みへの書き換えは条件つきの UPDATE で行い、同時の入力でも上限と一度きりを越えない。
  * 使用済みにする UPDATE は、その行がまだ宛先の最新のコードであることも同じ文で確かめる。
  * 宛先とコードはログに出さない（docs/events.md）。
  */
-export const verifyEmailCode = async (
-  email: string,
+export const verifyEmailCodeByHash = async (
+  destinationHash: string,
   code: string,
   options: VerifyEmailCodeOptions,
 ): Promise<VerifyEmailCodeResult> => {
   const now = (options.now ?? (() => Math.floor(Date.now() / 1000)))();
-  const destinationHash = await hashDestination(email, options.hashKey);
 
   const row = await latestCode(options.db, destinationHash);
   if (!row) return { ok: false, reason: "not_found" };
@@ -122,3 +121,18 @@ export const verifyEmailCode = async (
   }
   return { ok: true, id: row.id };
 };
+
+/**
+ * 宛先に届いたコードを確かめる。
+ * `verifyEmailCodeByHash` に宛先の鍵つきハッシュを渡す。
+ */
+export const verifyEmailCode = async (
+  email: string,
+  code: string,
+  options: VerifyEmailCodeOptions,
+): Promise<VerifyEmailCodeResult> =>
+  verifyEmailCodeByHash(
+    await hashDestination(email, options.hashKey),
+    code,
+    options,
+  );
