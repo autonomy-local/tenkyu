@@ -117,6 +117,7 @@ describe("POST /admin/api/principals/:id/delete", () => {
       identities: 1,
       sessions: 1,
       emailCodes: 1,
+      pendingLogins: 0,
       authEvents: 1,
       principalProfiles: 0,
     });
@@ -260,6 +261,7 @@ describe("POST /admin/api/principals/:id/delete", () => {
       identities: 0,
       sessions: 0,
       emailCodes: 0,
+      pendingLogins: 0,
       authEvents: 0,
       principalProfiles: 0,
     });

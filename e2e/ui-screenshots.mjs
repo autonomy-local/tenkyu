@@ -233,13 +233,19 @@ async function captureScreens(baseUrl, actualDir) {
       animations: "disabled",
     });
 
-    // 3. GET /auth/code（通常：テスト用メールアドレスを送信して pending_login クッキーを得る）
+    // 3. コードの入力の画面（通常：テスト用メールアドレスを送信する。POST /auth/login が 200 でこの画面を直に返す）
     await page.goto(`${baseUrl}/auth/login`, { waitUntil: "networkidle" });
     await page.fill("#email", TEST_EMAIL);
     await Promise.all([
-      page.waitForURL("**/auth/code"),
+      page.waitForResponse(
+        (res) =>
+          res.url().includes("/auth/login") &&
+          res.request().method() === "POST" &&
+          res.status() === 200,
+      ),
       page.click('button[type="submit"]'),
     ]);
+    await page.waitForSelector('form[action="/auth/code"]');
     await page.waitForLoadState("networkidle");
     await page.screenshot({
       path: join(actualDir, "auth-code.png"),

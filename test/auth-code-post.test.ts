@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { Hono } from "hono";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SERVICE_HEADER } from "../src/contract";
 import { MemoryMailSender } from "../src/mail/memory";
 import {
@@ -150,6 +150,16 @@ const submitCode = (
     },
     options,
   );
+
+/**
+ * 断られた画面の隠し項目（CSRF のトークンと途中の状態の ID）だけを使い、コードを入れ直して送る。
+ * 開始のときに覚えた ID は補わない
+ */
+const resubmitFromPage = (browser: Browser, html: string, code: string) =>
+  browser.request("/auth/code", {
+    method: "POST",
+    form: { ...hiddenFields(html), code },
+  });
 
 /** 違うコード（届いたコードの1けた目を変える） */
 const wrongCode = (code: string) =>
@@ -331,8 +341,67 @@ describe("POST /auth/code：コードが違うとき", () => {
     expect(await countRows("sessions")).toBe(0);
     expect(browser.cookies.has(SESSION_COOKIE_NAME)).toBe(false);
 
-    // 途中の情報は残るので、正しいコードを入れ直せる
-    expect((await submitCode(browser, code)).status).toBe(303);
+    // 途中の状態の ID は断られた画面の隠し項目で引き継がれ、正しいコードを入れ直せる
+    expect(hiddenFields(body)[PENDING_LOGIN_FIELD_NAME]).toBe(
+      browser.pendingLoginId,
+    );
+    expect((await resubmitFromPage(browser, body, code)).status).toBe(303);
+    expect(await countRows("sessions")).toBe(1);
+  });
+
+  it("コードの形が違うと断った画面からも、隠し項目の ID で正しいコードを入れ直せる", async () => {
+    const browser = new Browser();
+    await startLogin(browser);
+    const code = codeFromMail();
+
+    const response = await submitCode(browser, "12345");
+    expect(response.status).toBe(400);
+    const body = await response.text();
+    expect(hiddenFields(body)[PENDING_LOGIN_FIELD_NAME]).toBe(
+      browser.pendingLoginId,
+    );
+    expect((await resubmitFromPage(browser, body, code)).status).toBe(303);
+    expect(await countRows("sessions")).toBe(1);
+  });
+
+  it("同じ ID と正しいコードを同時に送ると、片方だけがログインを終える", async () => {
+    // 先の要求がコードを使ったあと、主体を作るところで止め、その間に後の要求を送る
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered: () => void = () => {};
+    const reached = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const fake = new FakePrincipalLedger();
+    ledger = {
+      ...fake,
+      getPrincipal: fake.getPrincipal.bind(fake),
+      getSessionPolicy: fake.getSessionPolicy.bind(fake),
+      createPrincipal: async () => {
+        entered();
+        await gate;
+        return fake.createPrincipal();
+      },
+    } as PrincipalLedger;
+
+    const browser = new Browser();
+    await startLogin(browser);
+    const code = codeFromMail();
+
+    const first = submitCode(browser, code);
+    await reached;
+    const second = await submitCode(browser, code);
+    release();
+    const winner = await first;
+
+    // 後の要求は断られるが、途中の状態を使用済みにしないので、先の要求はログインを終える
+    expect(second.status).toBe(400);
+    expect(hiddenFields(await second.text())[PENDING_LOGIN_FIELD_NAME]).toBe(
+      undefined,
+    );
+    expect(winner.status).toBe(303);
     expect(await countRows("sessions")).toBe(1);
   });
 
@@ -563,6 +632,35 @@ describe("POST /auth/code：セッションを作れないとき", () => {
 });
 
 describe("途中の状態（pending_logins）", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("メールの送信に時間がかかっても、途中の状態の期限はコードの有効期限と同じになる", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_800_000_000_000);
+    // 送信の間に時計を5秒進める
+    mail = new (class extends MemoryMailSender {
+      override async send(message: Parameters<MemoryMailSender["send"]>[0]) {
+        vi.setSystemTime(Date.now() + 5_000);
+        return super.send(message);
+      }
+    })();
+    const browser = new Browser();
+    await startLogin(browser);
+
+    const code = await env.DB.prepare(
+      "SELECT expires_at FROM email_codes",
+    ).first<{ expires_at: number }>();
+    const pending = await env.DB.prepare(
+      "SELECT expires_at FROM pending_logins WHERE id = ?",
+    )
+      .bind(browser.pendingLoginId ?? "")
+      .first<{ expires_at: number }>();
+    expect(code?.expires_at).toBe(1_800_000_000 + 600);
+    expect(pending?.expires_at).toBe(code?.expires_at);
+  });
+
   it("途中の状態の ID に、メールアドレスが入っていない", async () => {
     const browser = new Browser();
     await startLogin(browser);

@@ -34,6 +34,16 @@ const code = (id: string, expiresAt: number, consumedAt: number | null) =>
     "INSERT INTO email_codes (id, destination_hash, code_hash, expires_at, consumed_at, created_at) VALUES (?, 'd', 'c', ?, ?, ?)",
   ).bind(id, expiresAt, consumedAt, expiresAt - 600);
 
+const pendingLogin = (
+  id: string,
+  expiresAt: number,
+  consumedAt: number | null,
+  destinationHash = "d",
+) =>
+  env.DB.prepare(
+    "INSERT INTO pending_logins (id, destination_hash, return_to, expires_at, consumed_at, created_at) VALUES (?, ?, '/', ?, ?, ?)",
+  ).bind(id, destinationHash, expiresAt, consumedAt, expiresAt - 600);
+
 const session = (id: string, expiresAt: number, revokedAt: number | null) =>
   env.DB.prepare(
     "INSERT INTO sessions (id, sub, service, amr, auth_time, created_at, last_active_at, expires_at, revoked_at) VALUES (?, 'p-1', 'engawa', 'email_code', 1, 1, 1, ?, ?)",
@@ -43,6 +53,7 @@ beforeEach(async () => {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM auth_events"),
     env.DB.prepare("DELETE FROM email_codes"),
+    env.DB.prepare("DELETE FROM pending_logins"),
     env.DB.prepare("DELETE FROM sessions"),
     env.DB.prepare("DELETE FROM identities"),
     env.DB.prepare("DELETE FROM principal_profiles"),
@@ -72,6 +83,23 @@ describe("purgeExpired", () => {
     const result = await purgeExpired(env.DB, NOW);
     expect(result.emailCodes).toBe(2);
     expect(await ids("email_codes")).toEqual([
+      "consumed-recent",
+      "expired-recent",
+      "live",
+    ]);
+  });
+
+  it("pending_logins：期限切れか使ってから1日を過ぎた行が消え、ほかは残る", async () => {
+    await env.DB.batch([
+      pendingLogin("expired-old", NOW - DAY - 1, null),
+      pendingLogin("consumed-old", NOW + 600, NOW - DAY - 1),
+      pendingLogin("expired-recent", NOW - 60, null),
+      pendingLogin("consumed-recent", NOW + 600, NOW - 60),
+      pendingLogin("live", NOW + 600, null),
+    ]);
+    const result = await purgeExpired(env.DB, NOW);
+    expect(result.pendingLogins).toBe(2);
+    expect(await ids("pending_logins")).toEqual([
       "consumed-recent",
       "expired-recent",
       "live",
@@ -111,6 +139,7 @@ describe("retentionFromEnv", () => {
       authEventsDays: 365,
       emailCodesDays: 1,
       sessionsDays: 30,
+      pendingLoginsDays: 1,
     });
   });
 
@@ -120,8 +149,14 @@ describe("retentionFromEnv", () => {
         RETENTION_AUTH_EVENTS_DAYS: "90",
         RETENTION_EMAIL_CODES_DAYS: "2",
         RETENTION_SESSIONS_DAYS: "7",
+        RETENTION_PENDING_LOGINS_DAYS: "3",
       }),
-    ).toEqual({ authEventsDays: 90, emailCodesDays: 2, sessionsDays: 7 });
+    ).toEqual({
+      authEventsDays: 90,
+      emailCodesDays: 2,
+      sessionsDays: 7,
+      pendingLoginsDays: 3,
+    });
   });
 
   it.each(["0", "-1", "1.5", "abc"])(
@@ -156,7 +191,7 @@ describe("Cron Trigger", () => {
 });
 
 describe("deletePrincipal", () => {
-  it("退会する主体の identities・sessions・email_codes・principal_profiles を物理削除し、auth_events の sub を NULL にする", async () => {
+  it("退会する主体の identities・sessions・email_codes・pending_logins・principal_profiles を物理削除し、auth_events の sub を NULL にする", async () => {
     await env.DB.batch([
       env.DB.prepare(
         "INSERT INTO identities (id, sub, provider, provider_subject, created_at) VALUES ('id-1', 'p-1', 'email_code', 'mail-hash-1', ?)",
@@ -173,6 +208,8 @@ describe("deletePrincipal", () => {
       env.DB.prepare(
         "INSERT INTO email_codes (id, destination_hash, code_hash, expires_at, created_at) VALUES ('ec-other', 'mail-hash-2', 'c', ?, ?)",
       ).bind(NOW + 600, NOW),
+      pendingLogin("pl-1", NOW + 600, null, "mail-hash-1"),
+      pendingLogin("pl-other", NOW + 600, null, "mail-hash-2"),
       session("s-1", NOW + DAY, null),
       env.DB.prepare(
         "INSERT INTO sessions (id, sub, service, amr, auth_time, created_at, last_active_at, expires_at) VALUES ('s-other', 'p-2', 'engawa', 'email_code', 1, 1, 1, ?)",
@@ -196,12 +233,14 @@ describe("deletePrincipal", () => {
       identities: 2,
       sessions: 1,
       emailCodes: 1,
+      pendingLogins: 1,
       authEvents: 1,
       principalProfiles: 1,
     });
 
     expect(await ids("identities")).toEqual(["id-other"]);
     expect(await ids("email_codes")).toEqual(["ec-other"]);
+    expect(await ids("pending_logins")).toEqual(["pl-other"]);
     expect(await ids("sessions")).toEqual(["s-other"]);
 
     const profiles = await env.DB.prepare(

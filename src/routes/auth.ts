@@ -183,7 +183,8 @@ auth.post("/login", csrfProtection(), async (c) => {
   const pending = await createPendingLogin(c.env.DB, {
     destinationHash: await hashDestination(email, hashKey),
     returnTo,
-    now: nowSeconds(),
+    // 送信にかかった時間の分だけ長く残らないよう、コードの発行の時刻から数える
+    now: result.expiresAt - CODE_TTL_SECONDS,
     ttlSeconds: CODE_TTL_SECONDS,
   });
   const csrfToken = getCookie(c, CSRF_COOKIE_NAME) ?? "";
@@ -232,11 +233,12 @@ auth.post("/code", csrfProtection(), async (c) => {
       : "";
 
   // 断ったときは、コードの入力の画面を文言つきで返し直す（トークンも作り直す）。
-  // 続けられない理由なら、途中の状態も使用済みにして進めないようにする
+  // 続けられない理由なら、途中の状態も使用済みにして進めないようにする。
+  // hidePending は、画面から ID を外すだけで途中の状態には触らない
   const retry = async (
     error: string,
     status: 400 | 403 | 503,
-    options: { clearPending?: boolean } = {},
+    options: { clearPending?: boolean; hidePending?: boolean } = {},
   ) => {
     if (options.clearPending && pendingLoginId !== "") {
       await consumePendingLogin(c.env.DB, pendingLoginId, now);
@@ -248,7 +250,10 @@ auth.post("/code", csrfProtection(), async (c) => {
         CodePage({
           csrfToken,
           error,
-          pendingLoginId: options.clearPending ? undefined : pendingLoginId,
+          pendingLoginId:
+            options.clearPending || options.hidePending
+              ? undefined
+              : pendingLoginId,
         }),
       ),
       status,
@@ -287,13 +292,17 @@ auth.post("/code", csrfProtection(), async (c) => {
         return retry(CODE_RETRY_MESSAGES.identity_disabled, 403, {
           clearPending: true,
         });
+      case "consumed":
+        // 同じ ID で同時に送られ、先にコードを使った要求がある。
+        // 先の要求がログインを終えられるよう、途中の状態は使用済みにしない
+        return retry(CODE_RETRY_MESSAGES.restart, 400, { hidePending: true });
       case "ledger_error":
         // コードは照合の時点で使用済みになっているので、同じコードでは続けられない
         return retry(CODE_RETRY_MESSAGES.unavailable, 503, {
           clearPending: true,
         });
       default:
-        // not_found、expired、consumed、superseded
+        // not_found、expired、superseded
         return retry(CODE_RETRY_MESSAGES.restart, 400, { clearPending: true });
     }
   }
