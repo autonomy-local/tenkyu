@@ -1,5 +1,7 @@
 import { Hono } from "hono";
+import type { AuthAssurance } from "../contract";
 import { recordEvent } from "../events/record";
+import { isDocumentType } from "../recovery";
 import { SessionStore } from "../sessions/store";
 import type { AccessVariables } from "./access";
 
@@ -13,6 +15,7 @@ export type PrincipalSession = {
   id: string;
   service: string;
   amr: string;
+  assurance: AuthAssurance;
   auth_time: number;
   created_at: number;
   last_active_at: number;
@@ -30,6 +33,8 @@ export type AdminSessionsOptions = {
  * - `GET /principals/:id/sessions`：その主体のセッションを新しい順に返す（失効・期限切れのものも含む）
  * - `POST /sessions/:id/revoke`：行の ID でセッションを失効させる。失効させたときだけ `revoked: true`。
  *   見つからない、またはすでに失効していれば `revoked: false`
+ * - `POST /sessions/:id/elevate`：対面確認の書類種類を受け取り、行の ID でセッションの段階を `'in_person'` に上げる（#305）。
+ *   上げられたときだけ `elevated: true`。見つからない、失効済み、または期限切れなら `elevated: false`
  * Access の JWT（accessAuth）と管理用のホスト名（adminHostOnly）は、これを載せる側で前に付ける。
  */
 export const adminSessionsRoutes = (options: AdminSessionsOptions = {}) => {
@@ -40,7 +45,7 @@ export const adminSessionsRoutes = (options: AdminSessionsOptions = {}) => {
   }>();
   routes.get("/principals/:id/sessions", async (c) => {
     const { results } = await c.env.DB.prepare(
-      "SELECT id, service, amr, auth_time, created_at, last_active_at, expires_at, revoked_at FROM sessions WHERE sub = ? ORDER BY created_at DESC, id",
+      "SELECT id, service, amr, assurance, auth_time, created_at, last_active_at, expires_at, revoked_at FROM sessions WHERE sub = ? ORDER BY created_at DESC, id",
     )
       .bind(c.req.param("id"))
       .all<PrincipalSession>();
@@ -64,6 +69,41 @@ export const adminSessionsRoutes = (options: AdminSessionsOptions = {}) => {
       occurredAt: now(),
     });
     return c.json({ revoked });
+  });
+  routes.post("/sessions/:id/elevate", async (c) => {
+    const verifiedBy = c.get("accessIdentity")?.sub;
+    if (!verifiedBy) {
+      return c.json({ error: "unauthorized" }, 401);
+    }
+
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "invalid_request" }, 400);
+    }
+    if (typeof body !== "object" || body === null) {
+      return c.json({ error: "invalid_request" }, 400);
+    }
+
+    const { document_type: documentType } = body as Record<string, unknown>;
+    if (typeof documentType !== "string" || !isDocumentType(documentType)) {
+      return c.json({ error: "invalid_document_type" }, 400);
+    }
+
+    const store = new SessionStore(c.env.DB, { now });
+    const elevated = await store.elevateAssurance(c.req.param("id"), {
+      verifiedBy,
+      documentType,
+    });
+    await recordEvent(c.env.DB, {
+      type: "admin_action",
+      principalId: verifiedBy,
+      service: "admin",
+      result: elevated ? "success" : "failure",
+      occurredAt: now(),
+    });
+    return c.json({ elevated });
   });
   return routes;
 };

@@ -38,6 +38,7 @@ Tenkyu（Account基盤）と各サービス（engawa、Bunko 等）が Cloudflar
 | `name` | `string` | 任意 | 利用者が設定した表示名（OIDC の `name` クレーム）。未設定の場合は項目ごと省く |
 | `service` | `string` | 必須 | セッションが紐づくサービス識別子 |
 | `amr` | `string` | 必須 | 認証の手段（例: `'email_code'`, `'firebase'`） |
+| `assurance` | `'email' \| 'in_person'` | 必須 | 認証の段階（強さ）。`amr`（手段）とは分ける。メールの6桁のコード等の低い段階は `'email'`、担当者が対面で本人を確かめた端末の高い段階は `'in_person'` |
 | `auth_time` | `number` | 必須 | 本人確認（認証）が成功した時刻（UNIX エポック秒） |
 | `expires_at` | `number` | 必須 | セッションの絶対有効期限（UNIX エポック秒） |
 | `version` | `number` | 必須 | 応答フォーマットの版（現在は `1`） |

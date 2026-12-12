@@ -102,6 +102,7 @@ describe("Service Binding での検証とログアウト", () => {
     expect(Object.keys(body).sort()).toEqual(
       [
         "amr",
+        "assurance",
         "auth_time",
         "expires_at",
         "service",

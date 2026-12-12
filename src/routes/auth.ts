@@ -277,6 +277,7 @@ auth.post("/code", csrfProtection(), async (c) => {
       sub: result.principalId,
       service,
       amr: "email_code",
+      assurance: "email",
       authTime: now,
       ttlSeconds: SESSION_TTL_SECONDS,
     });
@@ -390,6 +391,7 @@ auth.post("/firebase", async (c) => {
       sub: principalId,
       service,
       amr: "firebase",
+      assurance: "email",
       authTime: now,
       ttlSeconds: SESSION_TTL_SECONDS,
     });

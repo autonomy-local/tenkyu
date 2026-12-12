@@ -16,6 +16,7 @@ describe("sessions の表", () => {
     expect(results.map((r) => r.name).sort()).toEqual(
       [
         "amr",
+        "assurance",
         "auth_time",
         "created_at",
         "expires_at",

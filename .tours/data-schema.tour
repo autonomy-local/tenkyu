@@ -11,7 +11,7 @@
     {
       "file": "docs/schema.md",
       "pattern": "^## マイグレーション一覧",
-      "description": "マイグレーションファイル（0001〜0004）の一覧と順序。"
+      "description": "マイグレーションファイル（0001〜0011）の一覧と順序。"
     },
     {
       "file": "docs/schema.md",
@@ -21,7 +21,7 @@
     {
       "file": "docs/schema.md",
       "pattern": "^### 2\\. `sessions`",
-      "description": "sessions 表：サーバー側セッションの保持。sub, service, amr, auth_time 等の OIDC 標準クレームに対応。"
+      "description": "sessions 表：サーバー側セッションの保持。sub, service, amr, assurance, auth_time 等に対応。"
     },
     {
       "file": "docs/schema.md",
