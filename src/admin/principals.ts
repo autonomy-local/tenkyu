@@ -95,6 +95,7 @@ export const principalDeleteRoutes = (
       result.identities > 0 ||
       result.sessions > 0 ||
       result.emailCodes > 0 ||
+      result.pendingLogins > 0 ||
       result.authEvents > 0;
     await recordEvent(c.env.DB, {
       type: "admin_action",

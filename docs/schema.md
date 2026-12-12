@@ -23,6 +23,7 @@ Tenkyu のデータベース（Cloudflare D1）のスキーマ定義です。
 | `0006` / `0008` | （廃止・削除済み） | 旧認証手段のテーブルを作成し、`0008` で削除（#272） |
 | `0007_principal_profiles.sql` | `principal_profiles` | 利用者が設定する主体の表示名（`name`） |
 | `0009_recovery_codes.sql` | `recovery_codes`、`auth_events` | 対面確認による回復のコードと、確認担当者・書類種類の監査記録 |
+| `0010_pending_logins.sql` | `pending_logins` | ログインの途中の状態（コード送信からコード入力まで）の一時保持 |
 | `0011_session_assurance.sql` | `sessions` | セッションごとの認証の段階（`assurance`）を追加（#305） |
 
 ---
@@ -218,3 +219,27 @@ Mizucho なしで Tenkyu を動かすための、主体の台帳の簡単な中�
 - **主キー**: `PRIMARY KEY (id)`
 - **インデックス**: `CREATE INDEX idx_recovery_codes_code_hash ON recovery_codes (code_hash);`
 - **インデックス**: `CREATE INDEX idx_recovery_codes_sub ON recovery_codes (sub);`
+
+---
+
+### 8. `pending_logins`（ログインの途中の状態）
+
+確認コードを送ってからコードを入力するまでの途中の状態（宛先のハッシュと戻り先）をサーバー側で一時保持する表です。  
+クライアントには乱数 ID（`pending_login_id`）のみを渡し、平文のメールアドレスは保持しません。有効期限は確認コード（`email_codes`）の有効期限（10分）にそろえます。
+
+#### 列一覧
+
+| 列名 | 型 | NULL | 初期値 | 意味・説明 |
+| --- | --- | --- | --- | --- |
+| `id` | `TEXT` | 否 | なし | 主キー。乱数 ID（256ビット CSPRNG、base64url）。メールアドレスは含めない |
+| `destination_hash` | `TEXT` | 否 | なし | 宛先（メールアドレス）の鍵付きハッシュ値（`email_codes.destination_hash` と同じ値）。平文のメールアドレスは保持しない |
+| `return_to` | `TEXT` | 否 | なし | ログイン後の戻り先（`sanitizeReturnTo` を通した値） |
+| `expires_at` | `INTEGER` | 否 | なし | 有効期限の時刻（UNIX エポック秒）。`email_codes` の有効期限にそろえる |
+| `consumed_at` | `INTEGER` | 可 | `NULL` | 使用済みの時刻（UNIX エポック秒。未使用時は `NULL`） |
+| `created_at` | `INTEGER` | 否 | なし | 作成時刻（UNIX エポック秒） |
+
+#### 制約
+
+- **主キー**: `PRIMARY KEY (id)`
+- **インデックス**: `CREATE INDEX idx_pending_logins_expires_at ON pending_logins (expires_at);`  
+  保存期限を過ぎた行の自動消去に使用します。

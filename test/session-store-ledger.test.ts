@@ -65,21 +65,8 @@ const loginByEmailCode = async (
     },
     { ...env, EMAIL_HASH_KEY: HASH_KEY },
   );
-  expect(postLoginRes.status).toBe(303);
-  const pendingCookie = readCookie(postLoginRes, "__Host-tenkyu_login") ?? "";
-
-  const codeRes = await authApp.request(
-    `${ORIGIN}/auth/code`,
-    {
-      headers: {
-        [SERVICE_HEADER]: SERVICE,
-        Cookie: `__Host-tenkyu_login=${pendingCookie}`,
-      },
-    },
-    { ...env, EMAIL_HASH_KEY: HASH_KEY },
-  );
-  const codeHidden = hiddenFields(await codeRes.text());
-  const codeCsrf = readCookie(codeRes, "__Host-tenkyu_csrf") ?? "";
+  expect(postLoginRes.status).toBe(200);
+  const codeHidden = hiddenFields(await postLoginRes.text());
   const sentCode = mail.last()?.text.match(/\b(\d{6})\b/)?.[1];
   if (!sentCode) throw new Error("確認コードが送信されていない");
 
@@ -90,7 +77,7 @@ const loginByEmailCode = async (
       headers: {
         [SERVICE_HEADER]: SERVICE,
         "Content-Type": "application/x-www-form-urlencoded",
-        Cookie: `__Host-tenkyu_csrf=${codeCsrf}; __Host-tenkyu_login=${pendingCookie}`,
+        Cookie: `__Host-tenkyu_csrf=${loginCsrf}`,
       },
       body: new URLSearchParams({ ...codeHidden, code: sentCode }).toString(),
     },

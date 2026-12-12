@@ -5,7 +5,7 @@ import { hashDestination } from "./issue";
 import {
   type VerifyEmailCodeFailure,
   type VerifyEmailCodeOptions,
-  verifyEmailCode,
+  verifyEmailCodeByHash,
 } from "./verify";
 
 /** identities の provider に入れる、メールの確認コードの手段の名前 */
@@ -43,19 +43,19 @@ const isDisabled = async (db: D1Database, subject: string): Promise<boolean> =>
     .first()) !== null;
 
 /**
- * コードを確かめ、成功したらメールアドレスの持ち主の主体の ID を返す。
+ * 宛先のハッシュに対してコードを確かめ、成功したら主体の ID を返す。
  * identities（provider は email_code、識別子はメールアドレスの鍵つきハッシュ）から主体を引き、
  * なければ台帳で作ってひもづける。検証の段階は auth_events に残す（メールアドレスとコードは入れない）。
  */
-export const verifyAndResolvePrincipal = async (
-  email: string,
+export const verifyAndResolvePrincipalByHash = async (
+  subject: string,
   code: string,
   options: VerifyAndResolveOptions,
 ): Promise<VerifyAndResolveResult> => {
   const now = (options.now ?? (() => Math.floor(Date.now() / 1000)))();
   const { db, ledger } = options;
 
-  const verified = await verifyEmailCode(email, code, {
+  const verified = await verifyEmailCodeByHash(subject, code, {
     db,
     hashKey: options.hashKey,
     now: () => now,
@@ -69,8 +69,6 @@ export const verifyAndResolvePrincipal = async (
   });
   if (!verified.ok) return verified;
 
-  // email_codes.destination_hash と同じ値（正規化したメールアドレスの鍵つきハッシュ）
-  const subject = await hashDestination(email, options.hashKey);
   const existing = await findPrincipalId(db, EMAIL_CODE_PROVIDER, subject);
   if (existing !== null)
     return { ok: true, principalId: existing, created: false };
@@ -94,3 +92,18 @@ export const verifyAndResolvePrincipal = async (
   if (winner !== null) return { ok: true, principalId: winner, created: false };
   return { ok: false, reason: "identity_disabled" };
 };
+
+/**
+ * メールアドレスとコードを確かめ、成功したら主体の ID を返す。
+ * `verifyAndResolvePrincipalByHash` に宛先の鍵つきハッシュを渡す。
+ */
+export const verifyAndResolvePrincipal = async (
+  email: string,
+  code: string,
+  options: VerifyAndResolveOptions,
+): Promise<VerifyAndResolveResult> =>
+  verifyAndResolvePrincipalByHash(
+    await hashDestination(email, options.hashKey),
+    code,
+    options,
+  );

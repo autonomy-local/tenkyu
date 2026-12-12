@@ -11,6 +11,7 @@ import {
   type VerifySessionSuccess,
 } from "../src/contract";
 import { MemoryMailSender } from "../src/mail/memory";
+import { PENDING_LOGIN_FIELD_NAME } from "../src/pending-logins";
 import { auth } from "../src/routes/auth";
 import { contract } from "../src/routes/contract";
 import { SESSION_COOKIE_NAME } from "../src/sessions/cookie";
@@ -123,11 +124,14 @@ const loginWithEmailCode = async (email: string): Promise<string> => {
     method: "POST",
     form: { [CSRF_FIELD_NAME]: csrfLogin, email },
   });
-  expect(postLogin.status).toBe(303);
-
-  const codePage = await browser.request("/auth/code");
-  expect(codePage.status).toBe(200);
-  const csrfCode = await extractCsrf(codePage);
+  // POST /auth/login はコードの入力の画面を直に返し、途中の状態の ID を隠し項目で渡す（#303）
+  expect(postLogin.status).toBe(200);
+  const codeHtml = await postLogin.text();
+  const csrfCode = await extractCsrf(new Response(codeHtml));
+  const pendingMatch = new RegExp(
+    `name="${PENDING_LOGIN_FIELD_NAME}" value="([^"]+)"`,
+  ).exec(codeHtml);
+  if (!pendingMatch) throw new Error("pending login id not found in HTML");
 
   const sent = mail.sent[mail.sent.length - 1];
   const codeMatch = /(\d{6})/.exec(sent.text);
@@ -135,7 +139,11 @@ const loginWithEmailCode = async (email: string): Promise<string> => {
 
   const done = await browser.request("/auth/code", {
     method: "POST",
-    form: { [CSRF_FIELD_NAME]: csrfCode, code: codeMatch[1] },
+    form: {
+      [CSRF_FIELD_NAME]: csrfCode,
+      [PENDING_LOGIN_FIELD_NAME]: pendingMatch[1],
+      code: codeMatch[1],
+    },
   });
   expect(done.status).toBe(303);
   const sessionToken = browser.cookies.get(SESSION_COOKIE_NAME);
@@ -195,6 +203,7 @@ beforeEach(async () => {
     env.DB.prepare("DELETE FROM sessions"),
     env.DB.prepare("DELETE FROM auth_events"),
     env.DB.prepare("DELETE FROM email_codes"),
+    env.DB.prepare("DELETE FROM pending_logins"),
     env.DB.prepare("DELETE FROM identities"),
     env.DB.prepare("DELETE FROM local_session_policies"),
     env.DB.prepare("DELETE FROM local_principals"),
