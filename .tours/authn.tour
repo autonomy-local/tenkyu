@@ -6,7 +6,17 @@
     {
       "file": "docs/schema.md",
       "pattern": "^### 2\\. `sessions`",
-      "description": "sessions 表：サーバー側セッションの保持。トークンはハッシュ化し、revoked_at で失効を管理。"
+      "description": "sessions 表：サーバー側セッションの保持。トークンはハッシュ化し、revoked_at で失効を管理。assurance で認証の段階（'email' / 'in_person'）を保持。"
+    },
+    {
+      "file": "src/contract/index.ts",
+      "pattern": "AuthAssurance",
+      "description": "認証の段階（assurance）：手段（amr）とは分け、メールの6桁コード等は 'email'、対面確認済みの端末は 'in_person' をサービスに返す。"
+    },
+    {
+      "file": "src/admin/sessions.ts",
+      "pattern": "/sessions/:id/elevate",
+      "description": "対面での本人確認に基づき、低い段階のセッションを高い段階（'in_person'）に引き上げる管理の口。auth_events に記録を残す。"
     },
     {
       "file": "docs/runbook/revoke-all-sessions.md",

@@ -16,6 +16,13 @@ export const VERIFY_RESULT_CACHE_TTL_SECONDS = 60;
 /** 認証の手段（`amr`）。 */
 export type AuthMethod = "email_code" | "firebase";
 
+/** 認証の段階（`assurance`）。`amr` は手段、段階は強さとして分ける（#305）。 */
+export const AUTH_ASSURANCES = ["email", "in_person"] as const;
+export type AuthAssurance = (typeof AUTH_ASSURANCES)[number];
+
+export const isAuthAssurance = (value: string): value is AuthAssurance =>
+  (AUTH_ASSURANCES as readonly string[]).includes(value);
+
 /** 検証の失敗の種類（docs/contract.md の2）。 */
 export const VERIFY_FAILURE_REASONS = [
   "expired",
@@ -44,6 +51,8 @@ export type VerifySessionSuccess = {
   name?: string;
   service: string;
   amr: AuthMethod;
+  /** 認証の段階。メールの6桁のコード等は `'email'`、対面で本人を確かめた端末は `'in_person'` */
+  assurance: AuthAssurance;
   /** 認証が成功した時刻（UNIX エポック秒） */
   auth_time: number;
   /** セッションの絶対の有効期限（UNIX エポック秒） */
