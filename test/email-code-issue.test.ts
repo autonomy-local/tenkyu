@@ -5,6 +5,7 @@ import type { MailSender } from "../src/mail/types";
 import { hashCode } from "../src/verifiers/email-code/code";
 import {
   CODE_TTL_SECONDS,
+  codeMail,
   hashDestination,
   issueCode,
 } from "../src/verifiers/email-code/issue";
@@ -55,6 +56,18 @@ describe("issueCode", () => {
     expect(mail.sent).toHaveLength(1);
     expect(mail.last()?.to).toBe("someone@example.org");
     expect(mail.last()?.text).toContain("042195");
+  });
+
+  it("件名と本文に login code の語を置き、件名にはコードを入れず、本文の先頭近くでコードだけを1行に置く", async () => {
+    const mail = new MemoryMailSender();
+    await issueCode(EMAIL, { ...options(mail), newCode: () => "042195" });
+    const sent = mail.last();
+    expect(sent?.subject).toBe(codeMail("042195").subject);
+    expect(sent?.subject).toContain("login code");
+    expect(sent?.subject).not.toContain("042195");
+    const lines = sent?.text.split("\n") ?? [];
+    expect(lines[0]).toContain("login code");
+    expect(lines.slice(0, 3)).toContain("042195");
   });
 
   it("email_codes に宛先とコードを平文で入れない", async () => {

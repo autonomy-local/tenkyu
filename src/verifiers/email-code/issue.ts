@@ -43,6 +43,24 @@ export const hashDestination = (email: string, key: string): Promise<string> =>
   hashCode(normalizeDestination(email), key);
 
 /**
+ * 確認コードのメールの件名と本文。
+ * Gmail の「コードをコピー」は Gmail の側の判定で出る（送り手が指定する仕組みは公開されていない）。
+ * Gmail が拾っている Cloudflare Access のメール（件名 `Cloudflare Access login code for ...`）に寄せて、
+ * 件名と本文に「login code」の語を併記し、本文の先頭近くでコードだけを1行に置く（長押し・ダブルタップで選べる）。
+ * ロック画面の通知に出さないよう、件名にはコードを入れない。
+ */
+export const codeMail = (code: string): { subject: string; text: string } => ({
+  subject: "ログインの確認コード（login code）",
+  text: [
+    "ログインの確認コード（login code）：",
+    "",
+    code,
+    "",
+    `${CODE_TTL_SECONDS / 60}分のあいだ使えます。心当たりがなければ、このメールは捨ててください。`,
+  ].join("\n"),
+});
+
+/**
  * 確認コードを発行する。宛先とコードはハッシュにして email_codes に期限つきで置き、
  * 平文のコードはメールの本文にだけ入れる。宛先とコードはログに出さない（docs/events.md）。
  */
@@ -95,8 +113,7 @@ export const issueCode = async (
 
   const sent = await options.mail.send({
     to: normalizeDestination(email),
-    subject: "ログインの確認コード",
-    text: `確認コードは ${code} です。\n${CODE_TTL_SECONDS / 60}分のあいだ使えます。心当たりがなければ、このメールは捨ててください。`,
+    ...codeMail(code),
   });
   const accepted = sent.status === "accepted";
   await record("code_send", accepted ? "success" : "failure");
