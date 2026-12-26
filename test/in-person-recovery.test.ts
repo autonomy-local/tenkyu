@@ -6,7 +6,7 @@ import { ACCESS_JWT_HEADER, accessAuth } from "../src/admin/access";
 import { adminHostOnly } from "../src/admin/host";
 import { adminRecoveryRoutes } from "../src/admin/recovery";
 import { findPrincipalId } from "../src/identities";
-import { hashRecoveryCode } from "../src/recovery";
+import { hashRecoveryCode, legacyHashRecoveryCode } from "../src/recovery";
 import { auth } from "../src/routes/auth";
 import { SessionStore } from "../src/sessions/store";
 import { CSRF_COOKIE_NAME, CSRF_FIELD_NAME } from "../src/ui/csrf";
@@ -235,6 +235,43 @@ describe("対面での本人確認とアカウント回復 (#270)", () => {
     expect(
       await findPrincipalId(env.DB, "email_code", expiredSubject),
     ).toBeNull();
+  });
+
+  it("SHA-384 に替える前（SHA-256）に出した未使用の回復のコードを入れたとき、システムはそのメールアドレスを元の主体にひもづける（#330）", async () => {
+    const issueRes = await issueCodeViaAdmin(PRINCIPAL_SUB, {
+      document_type: "drivers_license",
+    });
+    const { code } = await issueRes.json<{ code: string }>();
+    // 替える前に出したコードと同じく、code_hash を SHA-256 にする
+    await env.DB.prepare(
+      "UPDATE recovery_codes SET code_hash = ? WHERE code_hash = ?",
+    )
+      .bind(await legacyHashRecoveryCode(code), await hashRecoveryCode(code))
+      .run();
+
+    const recoverRes = await postRecover(code, "legacy.user@example.org");
+    expect(recoverRes.status).toBe(200);
+    const subject = await hashDestination("legacy.user@example.org", HASH_KEY);
+    expect(await findPrincipalId(env.DB, "email_code", subject)).toBe(
+      PRINCIPAL_SUB,
+    );
+
+    // 一度使ったら、二度目は断る
+    const secondUse = await postRecover(code, "legacy.again@example.org");
+    expect(secondUse.status).toBe(400);
+  });
+
+  it("新しく出す回復のコードのハッシュは SHA-384（96文字）にする（#330）", async () => {
+    const issueRes = await issueCodeViaAdmin(PRINCIPAL_SUB, {
+      document_type: "passport",
+    });
+    const { id } = await issueRes.json<{ id: string }>();
+    const row = await env.DB.prepare(
+      "SELECT code_hash FROM recovery_codes WHERE id = ?",
+    )
+      .bind(id)
+      .first<{ code_hash: string }>();
+    expect(row?.code_hash).toMatch(/^[0-9a-f]{96}$/);
   });
 
   it("回復のコードを使ったとき、システムはその主体の既存のセッションをすべて失効させる", async () => {

@@ -9,7 +9,11 @@ import {
 import { recordEvent } from "../events/record";
 import type { PrincipalLedger, SessionPolicy } from "../principals/types";
 import type { DocumentType } from "../recovery";
-import { generateSessionId, hashSessionId } from "./token";
+import {
+  generateSessionId,
+  hashSessionId,
+  sessionIdLookupHashes,
+} from "./token";
 
 /** 今の時刻（UNIX エポック秒）を返す関数。テストで差し替える */
 type Clock = () => number;
@@ -62,6 +66,7 @@ const fail = (reason: VerifyFailureReason): VerifySessionResponse => ({
 /**
  * セッションの作成・検証・ログアウト・失効（docs/contract.md の 1.1、1.2、2.）。
  * トークンは平文で持たず、`sessions.id` にはハッシュ（hashSessionId）を入れる。
+ * 引き当ては、SHA-384 に替える前（#330）の SHA-256 の行も対象にする（sessionIdLookupHashes）。
  * 作成は `login`、ログアウトは `logout`、失効は `session_revoke`、
  * 同時セッションの上限で切ったときは `session_limit_exceeded`、
  * 無操作で切ったときは `session_timeout` として auth_events に残す（docs/events.md）。
@@ -122,9 +127,9 @@ export class SessionStore {
     try {
       row = await this.db
         .prepare(
-          "SELECT id, sub, service, amr, assurance, auth_time, last_active_at, expires_at, revoked_at FROM sessions WHERE id = ?",
+          "SELECT id, sub, service, amr, assurance, auth_time, last_active_at, expires_at, revoked_at FROM sessions WHERE id IN (?, ?)",
         )
-        .bind(await hashSessionId(token))
+        .bind(...(await sessionIdLookupHashes(token)))
         .first<SessionRow>();
     } catch {
       return fail("unknown");
@@ -174,9 +179,9 @@ export class SessionStore {
     const now = this.now();
     const row = await this.db
       .prepare(
-        "UPDATE sessions SET revoked_at = ? WHERE id = ? AND service = ? AND revoked_at IS NULL AND expires_at > ? RETURNING sub, amr",
+        "UPDATE sessions SET revoked_at = ? WHERE id IN (?, ?) AND service = ? AND revoked_at IS NULL AND expires_at > ? RETURNING sub, amr",
       )
-      .bind(now, await hashSessionId(token), service, now)
+      .bind(now, ...(await sessionIdLookupHashes(token)), service, now)
       .first<{ sub: string; amr: AuthMethod }>();
     if (!row) return { revoked: false, version: CONTRACT_VERSION };
     await recordEvent(this.db, {

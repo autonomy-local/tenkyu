@@ -20,11 +20,36 @@ export const generateSessionId = (): string => {
   return toBase64Url(bytes);
 };
 
-/** D1 に置くための、セッションの ID の SHA-256 のハッシュ（16進）。 */
-export const hashSessionId = async (sessionId: string): Promise<string> => {
+const digestHex = async (
+  algorithm: "SHA-384" | "SHA-256",
+  input: string,
+): Promise<string> => {
   const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(sessionId),
+    algorithm,
+    new TextEncoder().encode(input),
   );
   return toHex(new Uint8Array(digest));
 };
+
+/**
+ * D1 に置くための、セッションの ID の SHA-384 のハッシュ（16進、96文字）。
+ * CRYPTREC 暗号リスト（LS-0001-2026）の表２のハッシュに合わせる（#330）。
+ */
+export const hashSessionId = (sessionId: string): Promise<string> =>
+  digestHex("SHA-384", sessionId);
+
+/**
+ * SHA-384 に替える前（#330）の、SHA-256 のハッシュ（16進、64文字）。
+ * 替える前に作ったセッションを、期限（最長 7 日）まで引けるようにするためだけに使う。
+ * 新しい行には入れない。デプロイから 7 日が過ぎたら、この関数と引き当てを取り除く。
+ */
+export const legacyHashSessionId = (sessionId: string): Promise<string> =>
+  digestHex("SHA-256", sessionId);
+
+/** 引き当てに使うハッシュ。今の方式（SHA-384）と、替える前の方式（SHA-256）の順。 */
+export const sessionIdLookupHashes = async (
+  sessionId: string,
+): Promise<[string, string]> => [
+  await hashSessionId(sessionId),
+  await legacyHashSessionId(sessionId),
+];

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   generateSessionId,
   hashSessionId,
+  legacyHashSessionId,
   SESSION_ID_BYTES,
+  sessionIdLookupHashes,
 } from "../src/sessions/token";
 
 const decodeBase64Url = (value: string): Uint8Array => {
@@ -33,12 +35,35 @@ describe("hashSessionId", () => {
     const second = await hashSessionId(id);
     expect(first).toBe(second);
     expect(first).not.toBe(id);
-    expect(first).toMatch(/^[0-9a-f]{64}$/);
+    expect(first).toMatch(/^[0-9a-f]{96}$/);
+  });
+
+  it("SHA-384 のハッシュ（16進）を返す（#330）", async () => {
+    // FIPS 180-2 の "abc" の例
+    expect(await hashSessionId("abc")).toBe(
+      "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7",
+    );
   });
 
   it("違う ID のハッシュは違う", async () => {
     expect(await hashSessionId(generateSessionId())).not.toBe(
       await hashSessionId(generateSessionId()),
     );
+  });
+});
+
+describe("legacyHashSessionId と sessionIdLookupHashes（#330 の移行）", () => {
+  it("替える前の SHA-256 のハッシュ（16進）を返す", async () => {
+    expect(await legacyHashSessionId("abc")).toBe(
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
+  });
+
+  it("引き当てには SHA-384、SHA-256 の順で両方を使う", async () => {
+    const id = generateSessionId();
+    expect(await sessionIdLookupHashes(id)).toEqual([
+      await hashSessionId(id),
+      await legacyHashSessionId(id),
+    ]);
   });
 });

@@ -2,7 +2,11 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { CONTRACT_VERSION } from "../src/contract";
 import { SessionStore } from "../src/sessions/store";
-import { hashSessionId } from "../src/sessions/token";
+import {
+  generateSessionId,
+  hashSessionId,
+  legacyHashSessionId,
+} from "../src/sessions/token";
 import { FakePrincipalLedger } from "./fakes/principals";
 
 let now = 1_700_000_000;
@@ -100,6 +104,47 @@ describe("SessionStore", () => {
     for (const value of Object.values(rows[0])) {
       expect(String(value)).not.toContain(created.token);
     }
+  });
+
+  it("SHA-384 に替える前（SHA-256）に作ったセッションも、期限まで検証とログアウトができる（#330）", async () => {
+    const token = generateSessionId();
+    await env.DB.prepare(
+      "INSERT INTO sessions (id, sub, service, amr, assurance, auth_time, created_at, last_active_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+      .bind(
+        await legacyHashSessionId(token),
+        "p-1",
+        "engawa",
+        "email_code",
+        "email",
+        now,
+        now,
+        now,
+        now + 3600,
+      )
+      .run();
+
+    expect(await store().verify(token, "engawa")).toMatchObject({
+      valid: true,
+      sub: "p-1",
+    });
+    expect(await store().logout(token, "engawa")).toEqual({
+      revoked: true,
+      version: CONTRACT_VERSION,
+    });
+    expect(await store().verify(token, "engawa")).toMatchObject({
+      valid: false,
+      reason: "revoked",
+    });
+  });
+
+  it("新しく作るセッションの ID は SHA-384 のハッシュ（96文字）で、SHA-256 の行は作らない（#330）", async () => {
+    const created = await store().create(input);
+    expect(created.id).toMatch(/^[0-9a-f]{96}$/);
+    const legacy = await env.DB.prepare("SELECT id FROM sessions WHERE id = ?")
+      .bind(await legacyHashSessionId(created.token))
+      .first();
+    expect(legacy).toBeNull();
   });
 });
 
