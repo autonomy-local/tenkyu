@@ -40,8 +40,10 @@ export const hashSessionId = (sessionId: string): Promise<string> =>
 
 /**
  * SHA-384 に替える前（#330）の、SHA-256 のハッシュ（16進、64文字）。
- * 替える前に作ったセッションを、期限（最長 7 日）まで引けるようにするためだけに使う。
- * 新しい行には入れない。デプロイから 7 日が過ぎたら、この関数と引き当てを取り除く。
+ * 替える前に作ったセッションを、期限まで引けるようにするためだけに使う。新しい行には入れない。
+ * 取り除けるのは、`id` が 64 文字の行で、失効しておらず期限内のものがなくなった後
+ * （`SELECT COUNT(*) FROM sessions WHERE length(id) = 64 AND revoked_at IS NULL AND expires_at > unixepoch()` が 0）。
+ * 既定の期限（`SESSION_TTL_SECONDS`、7 日）なら、デプロイから 7 日後。
  */
 export const legacyHashSessionId = (sessionId: string): Promise<string> =>
   digestHex("SHA-256", sessionId);

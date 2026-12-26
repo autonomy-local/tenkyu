@@ -73,8 +73,10 @@ export const hashRecoveryCode = (code: string): Promise<string> =>
 
 /**
  * SHA-384 に替える前（#330）の、回復コードの SHA-256 ハッシュ（16進文字列、64文字）。
- * 替える前に出した未使用のコードを、期限（既定 24 時間）まで使えるようにするためだけに使う。
- * 新しい行には入れない。デプロイから 24 時間が過ぎたら、この関数と引き当てを取り除く。
+ * 替える前に出した未使用のコードを、期限まで使えるようにするためだけに使う。新しい行には入れない。
+ * 期限は発行のときに `ttlSeconds` で変えられるので、一律の時間では取り除かない。
+ * 取り除けるのは、`code_hash` が 64 文字の行で、未使用で期限内のものがなくなった後
+ * （`SELECT COUNT(*) FROM recovery_codes WHERE length(code_hash) = 64 AND consumed_at IS NULL AND expires_at > unixepoch()` が 0）。
  */
 export const legacyHashRecoveryCode = (code: string): Promise<string> =>
   digestHex("SHA-256", code);
