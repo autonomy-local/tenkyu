@@ -8,7 +8,7 @@ import type { AccessVariables } from "./access";
 type Bindings = { DB: D1Database };
 
 /**
- * 一覧に返すセッション。`id` は D1 の行の ID（トークンの SHA-256 のハッシュ）で、平文のトークンではない。
+ * 一覧に返すセッション。`id` は D1 の行の ID（トークンの SHA-384 のハッシュ。#330 より前に作った行は SHA-256）で、平文のトークンではない。
  * 平文のトークンは D1 に置いていないので、一覧に出ることはない
  */
 export type PrincipalSession = {

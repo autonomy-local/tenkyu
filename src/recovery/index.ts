@@ -53,15 +53,33 @@ export const generateRecoveryCode = (): string => {
 export const normalizeRecoveryCode = (code: string): string =>
   code.replace(/[\s-]+/g, "").toUpperCase();
 
-/** 回復コードの SHA-256 ハッシュ（16進文字列）を作る */
-export const hashRecoveryCode = async (code: string): Promise<string> => {
-  const normalized = normalizeRecoveryCode(code);
+const digestHex = async (
+  algorithm: "SHA-384" | "SHA-256",
+  code: string,
+): Promise<string> => {
   const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(normalized),
+    algorithm,
+    new TextEncoder().encode(normalizeRecoveryCode(code)),
   );
   return toHex(new Uint8Array(digest));
 };
+
+/**
+ * 回復コードの SHA-384 ハッシュ（16進文字列、96文字）を作る。
+ * CRYPTREC 暗号リスト（LS-0001-2026）の表２のハッシュに合わせる（#330）。
+ */
+export const hashRecoveryCode = (code: string): Promise<string> =>
+  digestHex("SHA-384", code);
+
+/**
+ * SHA-384 に替える前（#330）の、回復コードの SHA-256 ハッシュ（16進文字列、64文字）。
+ * 替える前に出した未使用のコードを、期限まで使えるようにするためだけに使う。新しい行には入れない。
+ * 期限は発行のときに `ttlSeconds` で変えられるので、一律の時間では取り除かない。
+ * 取り除けるのは、`code_hash` が 64 文字の行で、未使用で期限内のものがなくなった後
+ * （`SELECT COUNT(*) FROM recovery_codes WHERE length(code_hash) = 64 AND consumed_at IS NULL AND expires_at > unixepoch()` が 0）。
+ */
+export const legacyHashRecoveryCode = (code: string): Promise<string> =>
+  digestHex("SHA-256", code);
 
 export type IssueRecoveryCodeInput = {
   sub: string;
@@ -198,12 +216,14 @@ export const useRecoveryCode = async (
     return { ok: false, reason: "invalid_code" };
   }
 
-  const codeHash = await hashRecoveryCode(normalized);
   const row = await db
     .prepare(
-      "SELECT id, sub, issued_by, document_type, expires_at, consumed_at FROM recovery_codes WHERE code_hash = ?",
+      "SELECT id, sub, issued_by, document_type, expires_at, consumed_at FROM recovery_codes WHERE code_hash IN (?, ?)",
     )
-    .bind(codeHash)
+    .bind(
+      await hashRecoveryCode(normalized),
+      await legacyHashRecoveryCode(normalized),
+    )
     .first<RecoveryCodeRow>();
 
   if (!row) {
