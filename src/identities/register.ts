@@ -2,9 +2,14 @@ import type { RegisterIdentityFailureReason } from "../contract";
 import { recordEvent } from "../events/record";
 import { link } from "./index";
 
-const EMAIL_CODE_PROVIDER = "email_code";
+export const EMAIL_CODE_PROVIDER = "email_code";
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+$/;
 const EMAIL_MAX_LENGTH = 254;
+
+export const normalizeEmail = (raw: string): string => raw.trim().toLowerCase();
+
+export const isValidEmail = (email: string): boolean =>
+  email.length <= EMAIL_MAX_LENGTH && EMAIL_PATTERN.test(email);
 
 /** 許可されたサービスの環境変数（カンマ区切り）を集合にする。未設定・空なら空集合（全拒否） */
 export const parseAllowedServices = (raw: string | undefined): Set<string> => {
@@ -49,7 +54,7 @@ export const registerEmailIdentity = async (
   const now = (input.now ?? (() => Math.floor(Date.now() / 1000)))();
   const service = input.service.trim();
   const principalId = input.principalId.trim();
-  const email = input.email.trim().toLowerCase();
+  const email = normalizeEmail(input.email);
 
   const record = async (
     result: "success" | "failure",
@@ -65,13 +70,7 @@ export const registerEmailIdentity = async (
     });
   };
 
-  if (
-    service === "" ||
-    principalId === "" ||
-    email === "" ||
-    email.length > EMAIL_MAX_LENGTH ||
-    !EMAIL_PATTERN.test(email)
-  ) {
+  if (service === "" || principalId === "" || !isValidEmail(email)) {
     await record("failure", principalId || undefined);
     return { ok: false, reason: "invalid_request" };
   }

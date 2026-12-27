@@ -8,12 +8,13 @@ Tenkyu（Account基盤）と各サービス（engawa、Bunko 等）が Cloudflar
 
 ## 1. 要求と返り値
 
-各サービスは、Service Binding を通じて以下の3つの口を呼び出します。
+各サービスは、Service Binding を通じて以下の口を呼び出します。
 
 1. セッションの検証
 2. ログアウト
 3. `/auth/*` の転送の扱い
 4. 認証手段（identity）の登録
+5. メールアドレスからの主体の照会
 
 ### 1.1. セッションの検証
 
@@ -129,6 +130,31 @@ Tenkyu（Account基盤）と各サービス（engawa、Bunko 等）が Cloudflar
 | `forbidden` | `403` | 登録を許可されていないサービスからの要求 |
 | `already_linked` | `409` | 同じメールアドレスが別の `principalId` に既に結び付いている |
 | `identity_disabled` | `409` | 同じメールアドレスの認証手段が無効化されている |
+
+---
+
+### 1.5. メールアドレスからの主体の照会
+
+メールアドレスから、`provider = 'email_code'` の有効な結び付けのある主体の ID を引きます（`POST /identities/lookup`）。運営者が、メールアドレスで人を指定するときに使います。
+許可するサービス識別子は、1.4 と同じ設定（`IDENTITY_REGISTER_ALLOWED_SERVICES`）で限定し、未設定の場合はすべての要求を拒みます。
+
+主体は他のサービスの利用者かもしれません。呼ぶ側は、自分のサービスの利用者でない主体が当たったことを画面に出さないでください。
+
+#### 要求（Request）
+
+| 項目名 | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `email` | `string` | 必須 | 照会するメールアドレス（1.4 と同じ正規化・ハッシュで突き合わせ、保存しない） |
+| `service` | `string` | 必須 | 問い合わせ元のサービス識別子（許可リストに含まれる値のみ受付） |
+
+#### 返り値（Response）
+
+| 項目名 | 型 | 説明 |
+| --- | --- | --- |
+| `ok` | `boolean` | 成功時は `true`、失敗時は `false` |
+| `principalId` | `string \| null` | 成功時のみ。主体の ID。結び付けが無い場合と無効化済みの場合は、区別せず `null` |
+| `reason` | `string` | 失敗時のみ。`invalid_request`（400）か `forbidden`（403） |
+| `version` | `number` | 応答フォーマットの版（現在は `1`） |
 
 ---
 

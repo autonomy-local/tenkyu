@@ -2,11 +2,13 @@ import { Hono } from "hono";
 import {
   CONTRACT_VERSION,
   type LogoutResponse,
+  type LookupIdentityResponse,
   type RegisterIdentityFailureReason,
   type RegisterIdentityResponse,
   type VerifySessionResponse,
 } from "../contract";
 import { recordEvent } from "../events/record";
+import { lookupEmailIdentity } from "../identities/lookup";
 import {
   parseAllowedServices,
   registerEmailIdentity,
@@ -71,6 +73,13 @@ contract.post("/logout", async (c) => {
     : { revoked: false, version: CONTRACT_VERSION };
   return c.json(result, 200, NO_STORE);
 });
+
+const hashEmailWith =
+  (key: string | undefined) =>
+  (normalizedEmail: string): Promise<string> => {
+    if (!key) throw new Error("EMAIL_HASH_KEY が空です");
+    return hashDestination(normalizedEmail, key);
+  };
 
 type ParsedRegisterRequest =
   | { ok: true; email: string; principalId: string; service: string }
@@ -144,12 +153,7 @@ identityContract.post("/register", async (c) => {
     allowedServices: parseAllowedServices(
       c.env.IDENTITY_REGISTER_ALLOWED_SERVICES,
     ),
-    hashEmail: (normalizedEmail) => {
-      if (!c.env.EMAIL_HASH_KEY) {
-        throw new Error("EMAIL_HASH_KEY が空です");
-      }
-      return hashDestination(normalizedEmail, c.env.EMAIL_HASH_KEY);
-    },
+    hashEmail: hashEmailWith(c.env.EMAIL_HASH_KEY),
   });
   if (!result.ok) {
     const body: RegisterIdentityResponse = {
@@ -166,4 +170,29 @@ identityContract.post("/register", async (c) => {
     version: CONTRACT_VERSION,
   };
   return c.json(body, 200, NO_STORE);
+});
+
+/**
+ * 1.5 メールアドレスからの主体の照会（`POST /identities/lookup`）。
+ * 許可するサービスは、認証手段の登録（1.4）と同じ設定で限る
+ */
+identityContract.post("/lookup", async (c) => {
+  let input: { email?: unknown; service?: unknown } | null;
+  try {
+    input = await c.req.json();
+  } catch {
+    input = null;
+  }
+  const result = await lookupEmailIdentity({
+    db: c.env.DB,
+    email: input?.email,
+    service: input?.service,
+    allowedServices: parseAllowedServices(
+      c.env.IDENTITY_REGISTER_ALLOWED_SERVICES,
+    ),
+    hashEmail: hashEmailWith(c.env.EMAIL_HASH_KEY),
+  });
+  const body: LookupIdentityResponse = { ...result, version: CONTRACT_VERSION };
+  const status = result.ok ? 200 : result.reason === "forbidden" ? 403 : 400;
+  return c.json(body, status, NO_STORE);
 });

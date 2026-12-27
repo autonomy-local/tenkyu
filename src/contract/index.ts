@@ -134,3 +134,27 @@ export type RegisterIdentityFailure = {
 export type RegisterIdentityResponse =
   | RegisterIdentitySuccess
   | RegisterIdentityFailure;
+
+// ── 1.5 メールアドレスからの主体の照会 ──────────────────
+
+export type LookupIdentityRequest = {
+  /** 照会するメールアドレス */
+  email: string;
+  /** 問い合わせ元のサービスの識別子（例：`bunko`） */
+  service: string;
+};
+
+export type LookupIdentityFailureReason = "invalid_request" | "forbidden";
+
+export type LookupIdentityResponse =
+  | {
+      ok: true;
+      /** 有効な結び付けのある主体の ID。無い（無効化済みを含む）ときは null */
+      principalId: string | null;
+      version: ContractVersion;
+    }
+  | {
+      ok: false;
+      reason: LookupIdentityFailureReason;
+      version: ContractVersion;
+    };
