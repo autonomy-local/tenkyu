@@ -11,7 +11,7 @@ Tenkyu が使っている暗号（公開鍵暗号・共通鍵暗号・ハッシ�
 
 | 箇所 | ファイル | 方式 | 製品と版 | 持ち主 | 自前で変えられるか | 量子計算機の影響 | 長く守る必要があるか | 扱い |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 署名の鍵 KeyStore | `src/keys/keystore.ts`<br>`src/keys/secret-keystore.ts` | ML-DSA-87 | Web Crypto API（Cloudflare Workers、互換フラグ `webcrypto_modern_algorithms`） | Tenkyu | 変えられる | 署名（格子暗号への攻撃の影響を受けうる） | いいえ（現状は呼び出し側がなく外部へ出さない） | PQC に移した（#263 で ES256 から置き換え済み） |
+| 署名の鍵 KeyStore | `src/keys/keystore.ts`<br>`src/keys/secret-keystore.ts` | ML-DSA-87 | Web Crypto API（Cloudflare Workers、互換フラグ `webcrypto_modern_algorithms`） | Tenkyu | 変えられる | なし（耐量子の署名。安全性は格子の問題の難しさに依る） | いいえ（現状は呼び出し側がなく外部へ出さない） | PQC に移した（#263 で ES256 から置き換え済み） |
 | パスキーの検証 | なし（#272 で取り除き済み） | なし（取り除き前は WebAuthn / COSE） | なし（取り除き前は `@simplewebauthn/server` 14.1.0） | Tenkyu（受け入れ方式の指定）／利用者の端末（鍵生成） | 受け入れる方式のみ指定できた | 署名（公開鍵からのなりすまし） | — | 止めた（#272 でコード・依存を取り除き済み） |
 | Firebase の ID トークン検証 | `src/verifiers/firebase/verify.ts`<br>`src/verifiers/firebase/keys.ts` | RS256（RSA-2048、Google の公開鍵） | `jose` 6.2.18 + Web Crypto API（Cloudflare Workers） | 相手先（Google / Firebase） | 変えられない（Google が決める） | 署名（トークンの偽造） | いいえ（短い有効期限の ID トークン検証のみ） | 止めた／リリースの時点で止める（#268 で取り除く予定） |
 | Cloudflare Access の JWT 検証 | `src/admin/access.ts`<br>`src/admin/ui.ts` | RS256（Cloudflare の公開鍵） | `jose` 6.2.18 + Web Crypto API（Cloudflare Workers） | 相手先（Cloudflare） | 変えられない（Cloudflare が決める） | 署名（管理の口 `/admin/*` の検証が偽れる） | いいえ（短い有効期限の JWT 検証のみ） | 受け入れる残る危険（2027 年 4〜6 月予定の PQC JWT 後に受け入れ方式を替える） |
